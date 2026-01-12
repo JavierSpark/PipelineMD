@@ -1,0 +1,15 @@
+# Go
+/bin/
+*.test
+*.out
+coverage.*
+
+# Java / Gradle (doctor)
+doctor/build/
+doctor/.gradle/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

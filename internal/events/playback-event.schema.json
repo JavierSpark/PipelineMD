@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/JavierSpark/PipelineMD/internal/events/playback-event.schema.json",
+  "title": "PlaybackEvent",
+  "description": "A single video playback event emitted by a client player.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "user_id", "content_id", "type", "position_ms", "ts"],
+  "properties": {
+    "event_id": {
+      "description": "Globally unique event identifier (UUID). The pipeline deduplicates on this value.",
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "user_id": {
+      "description": "Identifier of the viewer. Used as the Kafka partition key.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "content_id": {
+      "description": "Identifier of the video being played.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "type": {
+      "description": "Kind of playback event.",
+      "type": "string",
+      "enum": ["play", "pause", "heartbeat", "stop"]
+    },
+    "position_ms": {
+      "description": "Playback position within the content, in milliseconds.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "ts": {
+      "description": "Time the event happened on the client, RFC 3339 with offset.",
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

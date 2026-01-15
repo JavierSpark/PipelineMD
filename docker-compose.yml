@@ -63,6 +63,34 @@ services:
       retries: 12
       start_period: 10s
 
+  ingest:
+    build:
+      context: .
+      dockerfile: ingest/Dockerfile
+    image: pipelinemd/ingest
+    container_name: pipelinemd-ingest
+    ports:
+      - "8080:8080"
+    environment:
+      ADDR: ":8080"
+      REDIS_URL: redis://redis:6379/0
+      KAFKA_BOOTSTRAP: kafka:29092
+      KAFKA_TOPIC: playback-events
+      KAFKA_PARTITIONS: 6
+      DEDUP_TTL: 24h
+      MAX_BATCH: 1000
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
 volumes:
   kafka-data:
   postgres-data:

@@ -33,7 +33,7 @@ test:
 	$(GO) test ./...
 
 test-integration:
-	$(GO) test -tags integration -count=1 -v ./ingest/
+	$(GO) test -tags integration -count=1 -v ./ingest/ ./consumer/
 
 build:
 	$(COMPOSE) build

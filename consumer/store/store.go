@@ -12,7 +12,6 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -145,11 +144,9 @@ func insertEvents(ctx context.Context, tx pgx.Tx, evs []events.Event) ([]events.
 	types := make([]string, n)
 	positions := make([]int64, n)
 	tss := make([]time.Time, n)
-	byID := make(map[string]events.Event, n)
 	for i, ev := range evs {
 		ids[i], users[i], contents[i], types[i], positions[i], tss[i] =
 			ev.EventID, ev.UserID, ev.ContentID, string(ev.Type), ev.PositionMS, ev.TS
-		byID[strings.ToLower(ev.EventID)] = ev
 	}
 	rows, err := tx.Query(ctx, `
 		INSERT INTO events (event_id, user_id, content_id, type, position_ms, ts)
@@ -164,13 +161,15 @@ func insertEvents(ctx context.Context, tx pgx.Tx, evs []events.Event) ([]events.
 	if err != nil {
 		return nil, fmt.Errorf("insert events: %w", err)
 	}
+	// Postgres renders uuid::text in lower case; events.Parse lower-cases
+	// EventID, so the two sides compare directly.
 	keep := make(map[string]struct{}, len(insertedIDs))
 	for _, id := range insertedIDs {
-		keep[strings.ToLower(id)] = struct{}{}
+		keep[id] = struct{}{}
 	}
 	out := make([]events.Event, 0, len(insertedIDs))
 	for _, ev := range evs {
-		if _, ok := keep[strings.ToLower(ev.EventID)]; ok {
+		if _, ok := keep[ev.EventID]; ok {
 			out = append(out, ev)
 		}
 	}

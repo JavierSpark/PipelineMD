@@ -45,6 +45,17 @@ func TestValidEvent(t *testing.T) {
 	}
 }
 
+func TestParseNormalisesEventIDCase(t *testing.T) {
+	doc := validDoc(t, func(m map[string]any) { m["event_id"] = "0B2B6E3E-5A0C-4F6D-9A2B-1C3D4E5F6A7B" })
+	e, err := Parse(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.EventID != "0b2b6e3e-5a0c-4f6d-9a2b-1c3d4e5f6a7b" {
+		t.Fatalf("event_id = %q, want lower case", e.EventID)
+	}
+}
+
 func TestEveryTypeIsValid(t *testing.T) {
 	for _, typ := range Types {
 		doc := validDoc(t, func(m map[string]any) { m["type"] = string(typ) })

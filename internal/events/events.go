@@ -11,6 +11,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -75,7 +76,10 @@ func Validate(doc []byte) error {
 	return schema.Validate(v)
 }
 
-// Parse validates doc against the schema and decodes it into an Event.
+// Parse validates doc against the schema and decodes it into an Event. The
+// event_id is normalised to lower case, so that every dedup path (ingest,
+// Redis keys, consumer batches) agrees with Postgres, where uuid values are
+// case-insensitive.
 func Parse(doc []byte) (Event, error) {
 	if err := Validate(doc); err != nil {
 		return Event{}, err
@@ -84,6 +88,7 @@ func Parse(doc []byte) (Event, error) {
 	if err := json.Unmarshal(doc, &e); err != nil {
 		return Event{}, err
 	}
+	e.EventID = strings.ToLower(e.EventID)
 	return e, nil
 }
 

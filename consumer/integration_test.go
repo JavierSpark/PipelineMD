@@ -44,7 +44,9 @@ func TestCountsSurviveDuplicatesAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	// Cleanups run last-registered first, so register Close before the
+	// row cleanup that needs the pool.
+	t.Cleanup(st.Close)
 	if err := st.Ping(ctx); err != nil {
 		t.Fatalf("postgres not reachable (run make up): %v", err)
 	}
@@ -52,11 +54,14 @@ func TestCountsSurviveDuplicatesAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		c := context.Background()
+		c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
 		like := userPrefix + "%"
-		st.Pool().Exec(c, `DELETE FROM events WHERE user_id LIKE $1`, like)
-		st.Pool().Exec(c, `DELETE FROM user_minute_rollups WHERE user_id LIKE $1`, like)
-		st.Pool().Exec(c, `DELETE FROM user_state WHERE user_id LIKE $1`, like)
+		for _, table := range []string{"events", "user_minute_rollups", "user_state"} {
+			if _, err := st.Pool().Exec(c, `DELETE FROM `+table+` WHERE user_id LIKE $1`, like); err != nil {
+				t.Errorf("cleanup %s: %v", table, err)
+			}
+		}
 		if cl, err := kgo.NewClient(kgo.SeedBrokers(brokers...)); err == nil {
 			adm := kadm.NewClient(cl)
 			adm.DeleteGroups(c, group)

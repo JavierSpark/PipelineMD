@@ -47,19 +47,26 @@ func TestGeneratedEventsReachTopicWithoutDuplicates(t *testing.T) {
 		t.Fatal(err)
 	}
 	rdb := redis.NewClient(opts)
-	defer rdb.Close()
+	t.Cleanup(func() { rdb.Close() }) // registered first, so it runs after the key cleanup below
 	deduper := dedup.New(rdb, time.Hour, prefix)
 	if err := deduper.Ping(ctx); err != nil {
 		t.Fatalf("redis not reachable (run make up): %v", err)
 	}
 	t.Cleanup(func() {
-		iter := rdb.Scan(context.Background(), 0, prefix+"*", 1000).Iterator()
+		c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		iter := rdb.Scan(c, 0, prefix+"*", 1000).Iterator()
 		var keys []string
-		for iter.Next(context.Background()) {
+		for iter.Next(c) {
 			keys = append(keys, iter.Val())
 		}
+		if err := iter.Err(); err != nil {
+			t.Errorf("cleanup scan: %v", err)
+		}
 		if len(keys) > 0 {
-			rdb.Del(context.Background(), keys...)
+			if err := rdb.Del(c, keys...).Err(); err != nil {
+				t.Errorf("cleanup del: %v", err)
+			}
 		}
 	})
 

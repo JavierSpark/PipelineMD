@@ -205,6 +205,26 @@ func (f *fixture) counter(name string, kv ...string) float64 {
 	return -1
 }
 
+func TestDuplicateDetectionIgnoresUUIDCase(t *testing.T) {
+	f := newFixture(t, Config{}, nil)
+	upper := event("0B2B6E3E-5A0C-4F6D-9A2B-1C3D4E5F6A7B", "u1")
+	lower := event("0b2b6e3e-5a0c-4f6d-9a2b-1c3d4e5f6a7b", "u1")
+	code, body := f.post(t, []any{upper, lower})
+	if code != http.StatusAccepted {
+		t.Fatalf("status %d: %s", code, body)
+	}
+	if r := decodeResponse(t, body); r.Accepted != 1 || r.Duplicates != 1 {
+		t.Fatalf("same uuid in two casings within a batch: %+v", r)
+	}
+	code, body = f.post(t, upper)
+	if r := decodeResponse(t, body); code != http.StatusAccepted || r.Accepted != 0 || r.Duplicates != 1 {
+		t.Fatalf("same uuid in another casing across requests: %d %+v", code, r)
+	}
+	if len(f.pub.got) != 1 || f.pub.got[0].EventID != "0b2b6e3e-5a0c-4f6d-9a2b-1c3d4e5f6a7b" {
+		t.Fatalf("published %+v, want one lower-cased event", f.pub.got)
+	}
+}
+
 func TestInvalidJSON(t *testing.T) {
 	f := newFixture(t, Config{}, nil)
 	for _, body := range []string{``, `   `, `{"event_id":`, `[{}`, `"text"`, `42`, `{} {}`, `[]`, `[1,2]x`} {

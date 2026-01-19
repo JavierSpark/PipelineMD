@@ -1,0 +1,32 @@
+# Prometheus scrape config for the Event Streaming Doctor stack.
+# Targets are compose service names; every job is scraped every 5s so faults
+# show up within a few samples.
+
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: ingest
+    static_configs:
+      - targets: ["ingest:8080"]
+
+  - job_name: consumer
+    static_configs:
+      - targets: ["consumer:8081"]
+
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  - job_name: redis
+    static_configs:
+      - targets: ["redis-exporter:9121"]
+
+  - job_name: kafka
+    static_configs:
+      - targets: ["kafka-exporter:9308"]

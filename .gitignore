@@ -13,3 +13,6 @@ doctor/.gradle/
 .idea/
 .vscode/
 *.swp
+
+# k6 output
+loadtest/results/

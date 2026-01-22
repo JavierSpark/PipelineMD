@@ -16,6 +16,7 @@
 //	MAX_BATCH        events per request        (default 1000)
 //	MAX_BODY_BYTES   request body limit        (default 8388608)
 //	REQUEST_TIMEOUT  dedup plus publish budget (default 10s)
+//	PRODUCER_LINGER  producer batch wait        (default 0s; adds to every POST)
 package main
 
 import (
@@ -73,6 +74,10 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	linger, err := envDuration("PRODUCER_LINGER", 0)
+	if err != nil {
+		return err
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -91,7 +96,7 @@ func run(log *slog.Logger) error {
 	startCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	producer, err := publish.New(startCtx, publish.Options{
-		Brokers: brokers, Topic: topic, Partitions: int32(partitions),
+		Brokers: brokers, Topic: topic, Partitions: int32(partitions), Linger: linger,
 	})
 	if err != nil {
 		return err

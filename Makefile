@@ -6,11 +6,19 @@
 #   make logs   follow container logs
 #   make test   run all Go unit tests (Java tests are added with the doctor)
 #   make test-integration   run tests that need the compose stack (make up first)
+#   make loadtest-steady    k6 steady scenario against the running stack
+#   make loadtest-spike     k6 spike scenario (pass K6_ARGS="-e RATE=..." to tune)
 
 COMPOSE ?= docker compose
 GO      ?= go
+# k6 runs in a container on the compose network so it reaches ingest:8080 and
+# consumer:8081 directly instead of through the host port forwarding.
+K6      ?= docker run --rm -i --network pipelinemd_default \
+             -v $(CURDIR)/loadtest:/loadtest -w /loadtest grafana/k6:1.1.0
+K6_ARGS ?=
+STAMP   := $(shell date +%Y%m%d-%H%M%S)
 
-.PHONY: up down clean logs ps test test-integration build
+.PHONY: up down clean logs ps test test-integration build loadtest-steady loadtest-spike
 
 up:
 	$(COMPOSE) up -d --build --wait --wait-timeout 180
@@ -37,3 +45,9 @@ test-integration:
 
 build:
 	$(COMPOSE) build
+
+loadtest-steady:
+	$(K6) run $(K6_ARGS) --summary-export=results/steady-$(STAMP).json steady.js | tee loadtest/results/steady-$(STAMP).txt
+
+loadtest-spike:
+	$(K6) run $(K6_ARGS) --summary-export=results/spike-$(STAMP).json spike.js | tee loadtest/results/spike-$(STAMP).txt

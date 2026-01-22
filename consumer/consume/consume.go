@@ -31,6 +31,15 @@ type Options struct {
 	Group     string
 	ClientID  string
 	BatchSize int // max records per poll (default 500)
+	// FetchMinBytes is the smallest fetch the broker should answer with
+	// before FetchMaxWait expires. Zero means the broker replies as soon as
+	// any record is available, which under steady load produces one tiny
+	// transaction per producer batch; a few tens of KiB lets the broker
+	// accumulate a batch worth of records per round trip instead.
+	FetchMinBytes int32
+	// FetchMaxWait bounds how long the broker holds a fetch waiting for
+	// FetchMinBytes (default 500ms).
+	FetchMaxWait time.Duration
 }
 
 // NewClient creates a group consumer with manual commits.
@@ -38,7 +47,10 @@ func NewClient(o Options) (*kgo.Client, error) {
 	if o.ClientID == "" {
 		o.ClientID = "consumer"
 	}
-	return kgo.NewClient(
+	if o.FetchMaxWait <= 0 {
+		o.FetchMaxWait = 500 * time.Millisecond
+	}
+	opts := []kgo.Opt{
 		kgo.SeedBrokers(o.Brokers...),
 		kgo.ClientID(o.ClientID),
 		kgo.ConsumerGroup(o.Group),
@@ -46,8 +58,12 @@ func NewClient(o Options) (*kgo.Client, error) {
 		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
 		kgo.DisableAutoCommit(),
 		kgo.BlockRebalanceOnPoll(),
-		kgo.FetchMaxWait(500*time.Millisecond),
-	)
+		kgo.FetchMaxWait(o.FetchMaxWait),
+	}
+	if o.FetchMinBytes > 0 {
+		opts = append(opts, kgo.FetchMinBytes(o.FetchMinBytes))
+	}
+	return kgo.NewClient(opts...)
 }
 
 // Loop drives polling and writing.

@@ -15,6 +15,8 @@
 //	KAFKA_TOPIC      topic to consume            (default playback-events)
 //	KAFKA_GROUP      consumer group              (default consumer)
 //	BATCH_SIZE       max records per batch       (default 500)
+//	FETCH_MIN_BYTES  broker waits for this much   (default 65536; 0 = reply at once)
+//	FETCH_MAX_WAIT   ...or this long per fetch    (default 500ms)
 package main
 
 import (
@@ -60,6 +62,14 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	fetchMin, err := envInt("FETCH_MIN_BYTES", 64<<10)
+	if err != nil {
+		return err
+	}
+	fetchWait, err := envDuration("FETCH_MAX_WAIT", 500*time.Millisecond)
+	if err != nil {
+		return err
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -76,7 +86,10 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
-	cl, err := consume.NewClient(consume.Options{Brokers: brokers, Topic: topic, Group: group, BatchSize: batchSize})
+	cl, err := consume.NewClient(consume.Options{
+		Brokers: brokers, Topic: topic, Group: group, BatchSize: batchSize,
+		FetchMinBytes: int32(fetchMin), FetchMaxWait: fetchWait,
+	})
 	if err != nil {
 		return fmt.Errorf("kafka client: %w", err)
 	}
@@ -113,7 +126,8 @@ func run(log *slog.Logger) error {
 	}()
 	loop := &consume.Loop{Client: cl, Store: st, Metrics: m, Log: log, BatchSize: batchSize}
 	go func() { errc <- loop.Run(ctx) }()
-	log.Info("consumer running", "addr", addr, "topic", topic, "group", group, "batch_size", batchSize, "pg_max_conns", maxConns)
+	log.Info("consumer running", "addr", addr, "topic", topic, "group", group, "batch_size", batchSize,
+		"fetch_min_bytes", fetchMin, "fetch_max_wait", fetchWait.String(), "pg_max_conns", maxConns)
 
 	var runErr error
 	select {
@@ -165,4 +179,16 @@ func envInt(key string, def int) (int, error) {
 		return 0, fmt.Errorf("%s: %w", key, err)
 	}
 	return n, nil
+}
+
+func envDuration(key string, def time.Duration) (time.Duration, error) {
+	v := os.Getenv(key)
+	if v == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", key, err)
+	}
+	return d, nil
 }

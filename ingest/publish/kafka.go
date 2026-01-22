@@ -27,6 +27,12 @@ type Options struct {
 	Topic      string
 	Partitions int32 // used when the topic has to be created
 	ClientID   string
+	// Linger is how long the producer waits to fill a batch before sending.
+	// Every POST waits for its records to be acknowledged, so linger adds
+	// directly to request latency; zero is right for this sync path (records
+	// from concurrent requests still coalesce while a produce request is in
+	// flight).
+	Linger time.Duration
 }
 
 // New creates the producer and makes sure the topic exists, retrying broker
@@ -44,7 +50,7 @@ func New(ctx context.Context, o Options) (*Kafka, error) {
 		kgo.DefaultProduceTopic(o.Topic),
 		kgo.ProducerBatchCompression(kgo.SnappyCompression()),
 		kgo.RequiredAcks(kgo.AllISRAcks()),
-		kgo.ProducerLinger(5*time.Millisecond),
+		kgo.ProducerLinger(o.Linger),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("kafka client: %w", err)
@@ -77,6 +83,10 @@ func (k *Kafka) ensureTopic(ctx context.Context, partitions int32) error {
 
 // Publish produces every event and waits for broker acknowledgement.
 func (k *Kafka) Publish(ctx context.Context, evs []events.Event) error {
+	// One timestamp for the batch: franz-go otherwise reads the clock once
+	// per record, which showed up as the single largest CPU cost of the
+	// handler under profile (the clock is expensive on virtualised hosts).
+	now := time.Now()
 	records := make([]*kgo.Record, 0, len(evs))
 	for _, ev := range evs {
 		value, err := events.Marshal(ev)
@@ -84,9 +94,10 @@ func (k *Kafka) Publish(ctx context.Context, evs []events.Event) error {
 			return fmt.Errorf("encode event %s: %w", ev.EventID, err)
 		}
 		records = append(records, &kgo.Record{
-			Topic: k.topic,
-			Key:   []byte(ev.UserID),
-			Value: value,
+			Topic:     k.topic,
+			Key:       []byte(ev.UserID),
+			Value:     value,
+			Timestamp: now,
 		})
 	}
 	if err := k.cl.ProduceSync(ctx, records...).FirstErr(); err != nil {

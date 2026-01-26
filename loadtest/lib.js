@@ -28,13 +28,24 @@ export function makeEvent() {
   };
 }
 
+// Events this VU sent recently, so duplicates can land in later requests and
+// reach the Redis dedup instead of being collapsed inside one batch.
+const RECENT_MAX = 2000;
+const recent = [];
+
 export function makeBatch(n) {
   const out = [];
   for (let i = 0; i < n; i++) {
-    if (DUP_PCT > 0 && out.length > 0 && Math.random() * 100 < DUP_PCT) {
-      out.push(out[randInt(out.length)]);
+    if (DUP_PCT > 0 && recent.length > 0 && Math.random() * 100 < DUP_PCT) {
+      out.push(recent[randInt(recent.length)]);
     } else {
-      out.push(makeEvent());
+      const ev = makeEvent();
+      out.push(ev);
+      if (recent.length < RECENT_MAX) {
+        recent.push(ev);
+      } else {
+        recent[randInt(RECENT_MAX)] = ev;
+      }
     }
   }
   return out;

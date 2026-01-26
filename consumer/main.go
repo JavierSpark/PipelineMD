@@ -17,6 +17,7 @@
 //	BATCH_SIZE       max records per batch       (default 500)
 //	FETCH_MIN_BYTES  broker waits for this much   (default 65536; 0 = reply at once)
 //	FETCH_MAX_WAIT   ...or this long per fetch    (default 500ms)
+//	PPROF            serve /debug/pprof/ on ADDR  (default false)
 package main
 
 import (
@@ -24,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"os/signal"
@@ -66,7 +68,17 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	if fetchMin < 0 || fetchMin > math.MaxInt32 {
+		return fmt.Errorf("FETCH_MIN_BYTES: %d is outside 0..%d", fetchMin, math.MaxInt32)
+	}
 	fetchWait, err := envDuration("FETCH_MAX_WAIT", 500*time.Millisecond)
+	if err != nil {
+		return err
+	}
+	if fetchWait <= 0 {
+		return fmt.Errorf("FETCH_MAX_WAIT: %s must be positive", fetchWait)
+	}
+	pprofOn, err := envBool("PPROF", false)
 	if err != nil {
 		return err
 	}
@@ -108,7 +120,7 @@ func run(log *slog.Logger) error {
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		server.NewPoolCollector(st.Pool()))
 	m := server.NewMetrics(reg)
-	handler := server.New(server.Config{}, st, m, reg, map[string]server.Check{
+	handler := server.New(server.Config{Pprof: pprofOn}, st, m, reg, map[string]server.Check{
 		"postgres": st.Ping,
 		"kafka":    kafkaPing,
 	}, log)
@@ -191,4 +203,16 @@ func envDuration(key string, def time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("%s: %w", key, err)
 	}
 	return d, nil
+}
+
+func envBool(key string, def bool) (bool, error) {
+	v := os.Getenv(key)
+	if v == "" {
+		return def, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", key, err)
+	}
+	return b, nil
 }

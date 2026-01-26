@@ -89,6 +89,7 @@ services:
       KAFKA_PARTITIONS: 6
       DEDUP_TTL: 24h
       MAX_BATCH: 1000
+      PPROF: "true"
     depends_on:
       kafka:
         condition: service_healthy
@@ -117,6 +118,7 @@ services:
       KAFKA_TOPIC: playback-events
       KAFKA_GROUP: consumer
       BATCH_SIZE: 500
+      PPROF: "true"
     depends_on:
       kafka:
         condition: service_healthy

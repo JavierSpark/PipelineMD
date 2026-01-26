@@ -46,6 +46,7 @@ type Config struct {
 	MaxBodyBytes  int64         // request body limit (default 8 MiB)
 	Timeout       time.Duration // budget for dedup plus publish (default 10s)
 	HealthTimeout time.Duration // budget per /healthz check (default 2s)
+	Pprof         bool          // serve /debug/pprof/ on the API port (default off)
 }
 
 func (c Config) withDefaults() Config {
@@ -92,12 +93,16 @@ func New(cfg Config, d Deduper, p Publisher, reg *prometheus.Registry, checks ma
 	s.mux.Handle("POST /events", s.instrument("/events", http.HandlerFunc(s.handleEvents)))
 	s.mux.Handle("GET /healthz", s.instrument("/healthz", http.HandlerFunc(s.handleHealth)))
 	s.mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg}))
-	// pprof on the same port: go tool pprof http://host:port/debug/pprof/profile
-	s.mux.HandleFunc("GET /debug/pprof/", pprof.Index)
-	s.mux.HandleFunc("GET /debug/pprof/cmdline", pprof.Cmdline)
-	s.mux.HandleFunc("GET /debug/pprof/profile", pprof.Profile)
-	s.mux.HandleFunc("GET /debug/pprof/symbol", pprof.Symbol)
-	s.mux.HandleFunc("GET /debug/pprof/trace", pprof.Trace)
+	if s.cfg.Pprof {
+		// Unauthenticated profiling on the API port; only for stacks where
+		// the port is not reachable by untrusted clients.
+		// go tool pprof http://host:port/debug/pprof/profile
+		s.mux.HandleFunc("GET /debug/pprof/", pprof.Index)
+		s.mux.HandleFunc("GET /debug/pprof/cmdline", pprof.Cmdline)
+		s.mux.HandleFunc("GET /debug/pprof/profile", pprof.Profile)
+		s.mux.HandleFunc("GET /debug/pprof/symbol", pprof.Symbol)
+		s.mux.HandleFunc("GET /debug/pprof/trace", pprof.Trace)
+	}
 	return s
 }
 
@@ -233,9 +238,11 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 // readBody reads the whole body into a buffer sized from Content-Length when
 // the client sends one, so io.ReadAll does not grow the buffer step by step.
+// The extra bytes.MinRead of capacity lets ReadFrom take the final EOF read
+// without growing (it grows whenever fewer than MinRead bytes are free).
 func readBody(r *http.Request, limit int64) ([]byte, error) {
 	if n := r.ContentLength; n > 0 && n <= limit {
-		buf := bytes.NewBuffer(make([]byte, 0, n+1))
+		buf := bytes.NewBuffer(make([]byte, 0, n+bytes.MinRead))
 		if _, err := buf.ReadFrom(r.Body); err != nil {
 			return nil, err
 		}

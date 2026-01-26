@@ -1,6 +1,6 @@
 # Benchmarks
 
-Load tests for step 5, run against the compose stack. All
+Load tests run against the compose stack. All
 numbers come from one machine and are only comparable with each other.
 
 ## Setup
@@ -22,7 +22,8 @@ numbers come from one machine and are only comparable with each other.
   windows). CPU profiles: 30 s of `/debug/pprof/profile` in the middle of
   each steady run.
 
-Before = commit after step 4. After = the four changes listed below.
+Before = the stack as it was when load testing started. After = the four
+changes listed below.
 
 ## POST /events
 
@@ -129,7 +130,7 @@ cores. `docker compose restart kafka` cleared it and the consumer drained the
 backlog in 15 s at 3,400 records/s. Ingest alone in that wedged run measured
 p50 18 ms / p99 101 ms, better than the valid baseline above because the
 consumer was not competing for the VM. The symptom (lag climbing with the
-consumer healthy and no DB errors) is worth a runbook entry in step 8.
+consumer healthy and no DB errors) is worth a runbook entry.
 
 ## Reproducing
 
@@ -138,6 +139,7 @@ make up
 make loadtest-steady                                  # defaults above
 make loadtest-spike
 make loadtest-steady K6_ARGS="-e RATE=40 -e BATCH=100 -e DURATION=2m"
+# pprof is on when PPROF=true (set in docker-compose.yml)
 go tool pprof -top http://localhost:8080/debug/pprof/profile?seconds=30   # ingest
 go tool pprof -top http://localhost:8081/debug/pprof/profile?seconds=30   # consumer
 ```

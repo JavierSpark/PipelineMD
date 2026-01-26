@@ -17,6 +17,7 @@
 //	MAX_BODY_BYTES   request body limit        (default 8388608)
 //	REQUEST_TIMEOUT  dedup plus publish budget (default 10s)
 //	PRODUCER_LINGER  producer batch wait        (default 0s; adds to every POST)
+//	PPROF            serve /debug/pprof/ on ADDR (default false)
 package main
 
 import (
@@ -78,6 +79,10 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	pprofOn, err := envBool("PPROF", false)
+	if err != nil {
+		return err
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -106,7 +111,7 @@ func run(log *slog.Logger) error {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	handler := server.New(server.Config{
-		MaxBatch: maxBatch, MaxBodyBytes: int64(maxBody), Timeout: timeout,
+		MaxBatch: maxBatch, MaxBodyBytes: int64(maxBody), Timeout: timeout, Pprof: pprofOn,
 	}, deduper, producer, reg, map[string]server.Check{
 		"redis": deduper.Ping,
 		"kafka": producer.Ping,
@@ -185,4 +190,16 @@ func envDuration(key string, def time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("%s: %w", key, err)
 	}
 	return d, nil
+}
+
+func envBool(key string, def bool) (bool, error) {
+	v := os.Getenv(key)
+	if v == "" {
+		return def, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", key, err)
+	}
+	return b, nil
 }

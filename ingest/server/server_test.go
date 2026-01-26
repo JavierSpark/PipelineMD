@@ -408,3 +408,26 @@ func TestMetricsEndpoint(t *testing.T) {
 		}
 	}
 }
+
+func TestPprofOnlyWhenEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  Config
+		want int
+	}{
+		{"off by default", Config{}, http.StatusNotFound},
+		{"on when configured", Config{Pprof: true}, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, tc.cfg, nil)
+			resp, err := http.Get(f.srv.URL + "/debug/pprof/")
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != tc.want {
+				t.Fatalf("GET /debug/pprof/ status %d, want %d", resp.StatusCode, tc.want)
+			}
+		})
+	}
+}

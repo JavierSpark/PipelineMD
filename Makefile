@@ -9,11 +9,13 @@
 #   make loadtest-steady    k6 steady scenario against the running stack
 #   make loadtest-spike     k6 spike scenario (pass K6_ARGS="-e RATE=..." to tune)
 
+SHELL   := /bin/bash
 COMPOSE ?= docker compose
 GO      ?= go
 # k6 runs in a container on the compose network so it reaches ingest:8080 and
 # consumer:8081 directly instead of through the host port forwarding.
 K6      ?= docker run --rm -i --network pipelinemd_default \
+             --user $(shell id -u):$(shell id -g) \
              -v $(CURDIR)/loadtest:/loadtest -w /loadtest grafana/k6:1.1.0
 K6_ARGS ?=
 STAMP   := $(shell date +%Y%m%d-%H%M%S)
@@ -46,8 +48,11 @@ test-integration:
 build:
 	$(COMPOSE) build
 
+# pipefail so a failed threshold (non-zero k6 exit) fails the target despite tee.
 loadtest-steady:
-	$(K6) run $(K6_ARGS) --summary-export=results/steady-$(STAMP).json steady.js | tee loadtest/results/steady-$(STAMP).txt
+	@mkdir -p loadtest/results
+	set -o pipefail; $(K6) run $(K6_ARGS) --summary-export=results/steady-$(STAMP).json steady.js | tee loadtest/results/steady-$(STAMP).txt
 
 loadtest-spike:
-	$(K6) run $(K6_ARGS) --summary-export=results/spike-$(STAMP).json spike.js | tee loadtest/results/spike-$(STAMP).txt
+	@mkdir -p loadtest/results
+	set -o pipefail; $(K6) run $(K6_ARGS) --summary-export=results/spike-$(STAMP).json spike.js | tee loadtest/results/spike-$(STAMP).txt

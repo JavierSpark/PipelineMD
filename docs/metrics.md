@@ -160,7 +160,7 @@ FROM pg_stat_statements ORDER BY mean_exec_time DESC LIMIT 10;
 `pg_stat_statements` needs two things: `shared_preload_libraries` on the
 postgres command line (set in `docker-compose.yml`) and `CREATE EXTENSION`
 (run by `deploy/postgres/init/00-extensions.sql` on a fresh volume). A volume
-created before step 4 has the library loaded but not the extension; run
+created before this was added has the library loaded but not the extension; run
 `CREATE EXTENSION IF NOT EXISTS pg_stat_statements;` once, or `make clean &&
 make up`.
 

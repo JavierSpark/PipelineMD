@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -66,6 +67,17 @@ func NewClient(o Options) (*kgo.Client, error) {
 	return kgo.NewClient(opts...)
 }
 
+// Delay is an artificial pause applied before every batch write. It exists
+// for fault injection: the consumer's PUT /admin/delay sets it, and the loop
+// reads it on each batch, so consumer group lag grows while it is non-zero.
+type Delay struct{ ns atomic.Int64 }
+
+// BatchDelay returns the current delay.
+func (d *Delay) BatchDelay() time.Duration { return time.Duration(d.ns.Load()) }
+
+// SetBatchDelay replaces the delay; values below zero are treated as zero.
+func (d *Delay) SetBatchDelay(v time.Duration) { d.ns.Store(int64(max(v, 0))) }
+
 // Loop drives polling and writing.
 type Loop struct {
 	Client    *kgo.Client
@@ -73,6 +85,8 @@ type Loop struct {
 	Metrics   *server.Metrics
 	Log       *slog.Logger
 	BatchSize int
+	// Delay, if set, is waited before each batch write (fault injection).
+	Delay *Delay
 	// AfterWrite, if set, runs after each successful write and before the
 	// offset commit. Tests use it to simulate a crash at that point.
 	AfterWrite func(res store.Result)
@@ -130,6 +144,15 @@ func (l *Loop) process(ctx context.Context, records []*kgo.Record) error {
 		evs = append(evs, ev)
 	}
 
+	if l.Delay != nil {
+		if d := l.Delay.BatchDelay(); d > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(d):
+			}
+		}
+	}
 	res, err := l.writeWithRetry(ctx, evs)
 	if err != nil {
 		return err

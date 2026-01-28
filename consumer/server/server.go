@@ -1,5 +1,6 @@
 // Package server serves the consumer's read path: GET /stats/users/{id}
-// over the rollup table, plus /healthz and /metrics.
+// over the rollup table, plus /healthz, /metrics and the fault-injection
+// endpoint /admin/delay.
 package server
 
 import (
@@ -26,6 +27,16 @@ type StatsReader interface {
 // Check is a dependency health probe used by /healthz.
 type Check func(ctx context.Context) error
 
+// Admin exposes the consumer's fault-injection controls. When Config.Admin is
+// set, GET and PUT /admin/delay read and change the per-batch delay.
+type Admin interface {
+	BatchDelay() time.Duration
+	SetBatchDelay(time.Duration)
+}
+
+// MaxBatchDelay bounds PUT /admin/delay.
+const MaxBatchDelay = time.Minute
+
 // Config tunes the read path.
 type Config struct {
 	DefaultWindow time.Duration // used when from is omitted (default 1h)
@@ -33,6 +44,7 @@ type Config struct {
 	QueryTimeout  time.Duration // per request (default 10s)
 	HealthTimeout time.Duration // per check (default 2s)
 	Pprof         bool          // serve /debug/pprof/ on the API port (default off)
+	Admin         Admin         // enables /admin/delay when non-nil
 }
 
 func (c Config) withDefaults() Config {
@@ -71,6 +83,10 @@ func New(cfg Config, stats StatsReader, m *Metrics, reg *prometheus.Registry, ch
 	s.mux.Handle("GET /stats/users/{id}", s.instrument("/stats/users/{id}", http.HandlerFunc(s.handleStats)))
 	s.mux.Handle("GET /healthz", s.instrument("/healthz", http.HandlerFunc(s.handleHealth)))
 	s.mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg}))
+	if s.cfg.Admin != nil {
+		s.mux.Handle("GET /admin/delay", s.instrument("/admin/delay", http.HandlerFunc(s.handleGetDelay)))
+		s.mux.Handle("PUT /admin/delay", s.instrument("/admin/delay", http.HandlerFunc(s.handlePutDelay)))
+	}
 	if s.cfg.Pprof {
 		// Unauthenticated profiling on the API port; only for stacks where
 		// the port is not reachable by untrusted clients.
@@ -193,6 +209,36 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		out.Checks[name] = "ok"
 	}
 	writeJSON(w, code, out)
+}
+
+// DelayBody is the body of GET and PUT /admin/delay.
+type DelayBody struct {
+	DelayMS int64 `json:"delay_ms"`
+}
+
+func (s *Server) handleGetDelay(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, DelayBody{DelayMS: s.cfg.Admin.BatchDelay().Milliseconds()})
+}
+
+func (s *Server) handlePutDelay(w http.ResponseWriter, r *http.Request) {
+	var body DelayBody
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body must be {\"delay_ms\": n}"})
+		return
+	}
+	d := time.Duration(body.DelayMS) * time.Millisecond
+	if d < 0 || d > MaxBatchDelay {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "delay_ms must be between 0 and " + strconv.FormatInt(MaxBatchDelay.Milliseconds(), 10)})
+		return
+	}
+	s.cfg.Admin.SetBatchDelay(d)
+	if s.m != nil && s.m.BatchDelay != nil {
+		s.m.BatchDelay.Set(d.Seconds())
+	}
+	s.log.Warn("batch delay changed", "delay", d.String(), "remote", r.RemoteAddr)
+	writeJSON(w, http.StatusOK, DelayBody{DelayMS: d.Milliseconds()})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

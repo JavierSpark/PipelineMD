@@ -8,6 +8,7 @@
 #   make test-integration   run tests that need the compose stack (make up first)
 #   make loadtest-steady    k6 steady scenario against the running stack
 #   make loadtest-spike     k6 spike scenario (pass K6_ARGS="-e RATE=..." to tune)
+#   make fault-load         15 min of steady load shaped for fault checks (see faults/)
 
 SHELL   := /bin/bash
 COMPOSE ?= docker compose
@@ -20,7 +21,7 @@ K6      ?= docker run --rm -i --network pipelinemd_default \
 K6_ARGS ?=
 STAMP   := $(shell date +%Y%m%d-%H%M%S)
 
-.PHONY: up down clean logs ps test test-integration build loadtest-steady loadtest-spike
+.PHONY: up down clean logs ps test test-integration build loadtest-steady loadtest-spike fault-load
 
 up:
 	$(COMPOSE) up -d --build --wait --wait-timeout 180
@@ -56,3 +57,9 @@ loadtest-steady:
 loadtest-spike:
 	@mkdir -p loadtest/results
 	set -o pipefail; $(K6) run $(K6_ARGS) --summary-export=results/spike-$(STAMP).json spike.js | tee loadtest/results/spike-$(STAMP).txt
+
+# Load for fault injection: 7-day read window so the rollup query depends on
+# the (user_id, minute) index, 20% repeated events so Redis evictions turn
+# into consumer duplicates, thresholds off because faults are meant to break them.
+fault-load:
+	$(MAKE) loadtest-steady K6_ARGS="--no-thresholds -e DURATION=15m -e READ_WINDOW=168 -e DUP_PCT=20 $(K6_ARGS)"

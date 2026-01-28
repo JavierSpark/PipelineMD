@@ -27,7 +27,7 @@ The exporters are also published on the host (ports 9187, 9121, 9308) so
 | `ingest_events_received_total` | counter | | Valid events received (after schema validation) |
 | `ingest_events_published_total` | counter | | Events produced to Kafka |
 | `ingest_duplicates_dropped_total` | counter | | Events dropped by the batch or Redis dedup |
-| `ingest_errors_total` | counter | `kind` | Failures by kind (`validation`, `dedup`, `publish`, ...) |
+| `ingest_errors_total` | counter | `type` | Failures by type (`validation`, `dedup`, `publish`, `body_too_large`, ...) |
 | `ingest_batch_size` | histogram | | Events per `POST /events` |
 | `ingest_dedup_duration_seconds` | histogram | | Time spent in the pipelined Redis `SET NX EX` |
 | `ingest_publish_duration_seconds` | histogram | | Time spent in the synchronous Kafka produce |

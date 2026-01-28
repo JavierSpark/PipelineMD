@@ -16,3 +16,6 @@ doctor/.gradle/
 
 # k6 output
 loadtest/results/
+
+# Python
+__pycache__/

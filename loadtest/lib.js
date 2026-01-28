@@ -10,6 +10,7 @@ export const USERS = Number(__ENV.USERS || 1000);
 export const CONTENTS = Number(__ENV.CONTENTS || 100);
 export const BATCH = Number(__ENV.BATCH || 50);
 export const DUP_PCT = Number(__ENV.DUP_PCT || 0);
+export const READ_WINDOW_H = Number(__ENV.READ_WINDOW || 1); // hours of stats per GET
 
 const TYPES = ['play', 'heartbeat', 'heartbeat', 'heartbeat', 'pause', 'stop'];
 
@@ -29,8 +30,10 @@ export function makeEvent() {
 }
 
 // Events this VU sent recently, so duplicates can land in later requests and
-// reach the Redis dedup instead of being collapsed inside one batch.
-const RECENT_MAX = 2000;
+// reach the Redis dedup instead of being collapsed inside one batch. The ring
+// is large so repeats reach back minutes, long enough to outlive dedup keys
+// that an eviction fault has shortened.
+const RECENT_MAX = Number(__ENV.RECENT_MAX || 20000);
 const recent = [];
 
 export function makeBatch(n) {
@@ -62,7 +65,7 @@ export function postBatch() {
 
 export function getStats() {
   const to = new Date();
-  const from = new Date(to.getTime() - 60 * 60 * 1000);
+  const from = new Date(to.getTime() - READ_WINDOW_H * 60 * 60 * 1000);
   const url = `${CONSUMER}/stats/users/u-${randInt(USERS)}?from=${from.toISOString()}&to=${to.toISOString()}`;
   const res = http.get(url, { tags: { name: 'GET /stats/users/{id}' } });
   check(res, { 'stats 200': (r) => r.status === 200 });

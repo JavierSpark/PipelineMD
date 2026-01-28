@@ -168,3 +168,75 @@ func TestMetricsEndpoint(t *testing.T) {
 		}
 	}
 }
+
+type fakeAdmin struct{ d time.Duration }
+
+func (a *fakeAdmin) BatchDelay() time.Duration     { return a.d }
+func (a *fakeAdmin) SetBatchDelay(d time.Duration) { a.d = d }
+
+func TestAdminDelay(t *testing.T) {
+	admin := &fakeAdmin{}
+	srv := newServer(t, Config{Admin: admin}, &fakeStats{}, nil)
+	client := srv.Client()
+
+	put := func(body string) (int, DelayBody) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPut, srv.URL+"/admin/delay", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out DelayBody
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out
+	}
+	get := func() DelayBody {
+		t.Helper()
+		resp, err := client.Get(srv.URL + "/admin/delay")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out DelayBody
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return out
+	}
+
+	if got := get(); got.DelayMS != 0 {
+		t.Fatalf("initial delay %d, want 0", got.DelayMS)
+	}
+	if code, out := put(`{"delay_ms": 1500}`); code != http.StatusOK || out.DelayMS != 1500 {
+		t.Fatalf("PUT 1500: code %d body %+v", code, out)
+	}
+	if admin.d != 1500*time.Millisecond {
+		t.Fatalf("admin delay %s, want 1.5s", admin.d)
+	}
+	if got := get(); got.DelayMS != 1500 {
+		t.Fatalf("GET after PUT: %d", got.DelayMS)
+	}
+	for _, bad := range []string{`{"delay_ms": -1}`, `{"delay_ms": 600000}`, `{"nope": 1}`, `garbage`} {
+		if code, _ := put(bad); code != http.StatusBadRequest {
+			t.Errorf("PUT %s: code %d, want 400", bad, code)
+		}
+	}
+	if admin.d != 1500*time.Millisecond {
+		t.Fatalf("bad requests changed the delay to %s", admin.d)
+	}
+	if code, out := put(`{"delay_ms": 0}`); code != http.StatusOK || out.DelayMS != 0 {
+		t.Fatalf("PUT 0: code %d body %+v", code, out)
+	}
+}
+
+func TestAdminRoutesAbsentWithoutAdmin(t *testing.T) {
+	srv := newServer(t, Config{}, &fakeStats{}, nil)
+	resp, err := srv.Client().Get(srv.URL + "/admin/delay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /admin/delay without Admin: %d, want 404", resp.StatusCode)
+	}
+}

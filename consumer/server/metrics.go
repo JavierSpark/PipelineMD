@@ -18,6 +18,7 @@ type Metrics struct {
 	InvalidRecords prometheus.Counter
 	DBErrors       prometheus.Counter
 	CommitErrors   prometheus.Counter
+	BatchDelay     prometheus.Gauge // artificial per-batch delay set via /admin/delay
 	// read path
 	ReqDuration   *prometheus.HistogramVec
 	StatsDuration prometheus.Histogram
@@ -29,6 +30,8 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m := &Metrics{
 		Batches: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "consumer_batches_total", Help: "Batches written to Postgres."}),
+		BatchDelay: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "consumer_batch_delay_seconds", Help: "Artificial delay added before each batch write (fault injection via PUT /admin/delay)."}),
 		BatchSize: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name: "consumer_batch_size", Help: "Records per batch.",
 			Buckets: prometheus.ExponentialBuckets(1, 2, 12)}),
@@ -57,7 +60,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "consumer_stats_rows", Help: "Rollup rows returned per stats request.",
 			Buckets: prometheus.ExponentialBuckets(1, 2, 12)}),
 	}
-	reg.MustRegister(m.Batches, m.BatchSize, m.BatchDuration, m.Records, m.Inserted, m.Duplicates,
+	reg.MustRegister(m.Batches, m.BatchDelay, m.BatchSize, m.BatchDuration, m.Records, m.Inserted, m.Duplicates,
 		m.InvalidRecords, m.DBErrors, m.CommitErrors, m.ReqDuration, m.StatsDuration, m.StatsRows)
 	return m
 }

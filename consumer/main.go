@@ -5,6 +5,8 @@
 //	                                 default: the last hour)
 //	GET /healthz                     200 when Postgres and Kafka answer
 //	GET /metrics                     Prometheus metrics
+//	GET/PUT /admin/delay             {"delay_ms": n}: artificial pause before each
+//	                                 batch write, for fault injection
 //
 // Configuration is by environment variable:
 //
@@ -120,7 +122,8 @@ func run(log *slog.Logger) error {
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		server.NewPoolCollector(st.Pool()))
 	m := server.NewMetrics(reg)
-	handler := server.New(server.Config{Pprof: pprofOn}, st, m, reg, map[string]server.Check{
+	delay := &consume.Delay{}
+	handler := server.New(server.Config{Pprof: pprofOn, Admin: delay}, st, m, reg, map[string]server.Check{
 		"postgres": st.Ping,
 		"kafka":    kafkaPing,
 	}, log)
@@ -136,7 +139,7 @@ func run(log *slog.Logger) error {
 			errc <- err
 		}
 	}()
-	loop := &consume.Loop{Client: cl, Store: st, Metrics: m, Log: log, BatchSize: batchSize}
+	loop := &consume.Loop{Client: cl, Store: st, Metrics: m, Log: log, BatchSize: batchSize, Delay: delay}
 	go func() { errc <- loop.Run(ctx) }()
 	log.Info("consumer running", "addr", addr, "topic", topic, "group", group, "batch_size", batchSize,
 		"fetch_min_bytes", fetchMin, "fetch_max_wait", fetchWait.String(), "pg_max_conns", maxConns)

@@ -63,6 +63,8 @@ services:
       - pg_stat_statements.track=all
       - -c
       - track_io_timing=on
+      - -c
+      - reserved_connections=5
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -130,6 +132,22 @@ services:
       timeout: 3s
       retries: 12
       start_period: 10s
+
+  # --- doctor (run on demand: docker compose run --rm doctor collect) --------
+
+  doctor:
+    build:
+      context: ./doctor
+    image: pipelinemd/doctor
+    profiles: ["tools"]
+    environment:
+      PG_URL: postgres://doctor:doctor@postgres:5432/pipeline
+      KAFKA_BOOTSTRAP: kafka:29092
+      REDIS_URL: redis://redis:6379/0
+      PROM_URL: http://prometheus:9090
+      DOCTOR_OUT_DIR: /evidence
+    volumes:
+      - ./evidence:/evidence
 
   # --- observability -------------------------------------------------------
 

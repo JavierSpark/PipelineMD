@@ -14,7 +14,8 @@
 #                          (overhead + an eighth of the dataset) so keys keep being evicted
 #                          while writes still succeed. Below Redis's own overhead it turns
 #                          into an outage instead: OOM on every SET and 503 from ingest.
-#   CONN_MARGIN=3          connections left free below the limit for connection_exhaustion
+#   CONN_MARGIN=3          ordinary slots left free for connection_exhaustion (0 = fill them all;
+#                          the doctor still gets in through reserved_connections)
 set -euo pipefail
 
 PG_CONTAINER=${PG_CONTAINER:-pipelinemd-postgres}
@@ -24,6 +25,10 @@ NETWORK=${NETWORK:-pipelinemd_default}
 HOLDER=${HOLDER:-pipelinemd-fault-connections}
 HOLDER_IMAGE=${HOLDER_IMAGE:-pgvector/pgvector:pg17}
 HOLDER_APP=fault_connection_exhaustion
+# The holder logs in as an ordinary role, like a real misbehaving client: the
+# pipeline role is the image's superuser, and superusers may take every slot
+# including the ones reserved for the doctor.
+HOLDER_ROLE=fault_holder
 INDEX=user_minute_rollups_user_minute_idx
 LAG_DELAY_MS=${LAG_DELAY_MS:-2000}
 REDIS_MAXMEMORY=${REDIS_MAXMEMORY:-}
@@ -107,18 +112,30 @@ holder_running() { [ "$(docker inspect -f '{{.State.Running}}' "$HOLDER" 2>/dev/
 inject_connection_exhaustion() {
   holder_running && { log "connection_exhaustion already injected"; return; }
   docker rm -f "$HOLDER" >/dev/null 2>&1 || true
+  psql >/dev/null <<SQL
+DO \$\$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '$HOLDER_ROLE') THEN
+    CREATE ROLE $HOLDER_ROLE LOGIN PASSWORD 'fault' NOSUPERUSER;
+  END IF;
+END \$\$;
+GRANT CONNECT ON DATABASE pipeline TO $HOLDER_ROLE;
+SQL
+  # An ordinary role is refused once free slots drop to
+  # superuser_reserved_connections + reserved_connections, so that is the
+  # budget to fill, minus CONN_MARGIN.
   local n
   n=$(psql -c "SELECT (SELECT setting::int FROM pg_settings WHERE name = 'max_connections')
                     - (SELECT setting::int FROM pg_settings WHERE name = 'superuser_reserved_connections')
-                    - (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend')
+                    - (SELECT setting::int FROM pg_settings WHERE name = 'reserved_connections')
+                    - (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid())
                     - $CONN_MARGIN")
   [ "$n" -gt 0 ] || die "no headroom to hold connections (computed $n)"
-  log "holding $n idle-in-transaction connections as application_name=$HOLDER_APP..."
+  log "holding $n idle-in-transaction connections as $HOLDER_ROLE, application_name=$HOLDER_APP..."
   # Each psql runs BEGIN and then waits on stdin forever: idle in transaction.
-  docker run -d --name "$HOLDER" --network "$NETWORK" -e PGPASSWORD=pipeline -e N="$n" -e APP="$HOLDER_APP" \
+  docker run -d --name "$HOLDER" --network "$NETWORK" -e PGPASSWORD=fault -e N="$n" -e APP="$HOLDER_APP" -e ROLE="$HOLDER_ROLE" \
     "$HOLDER_IMAGE" bash -c '
       for i in $(seq 1 "$N"); do
-        { echo "BEGIN;"; sleep 86400; } | psql "host=postgres user=pipeline dbname=pipeline application_name=$APP" -q >/dev/null &
+        { echo "BEGIN;"; sleep 86400; } | psql "host=postgres user=$ROLE dbname=pipeline application_name=$APP" -q >/dev/null &
       done
       wait' >/dev/null
   for _ in $(seq 1 30); do

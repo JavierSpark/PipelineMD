@@ -122,7 +122,7 @@ was never the bottleneck. Pool wait per acquire stayed at 30 to 50 µs with
 
 The first spike baseline was discarded. During the preceding steady run
 Kafka 4.1.0's group coordinator threw `Histogram recorded value cannot be
-negative` (its event-queue timing went negative after a VM clock step).
+negative` (its event-queue timing went negative after a VM clock jump).
 From then on every coordinator write timed out after 5 s, each `SyncGroup`
 failed with `COORDINATOR_NOT_AVAILABLE`, the group rebalanced in a loop and
 the consumer never fetched; lag reached 84,300 while the broker spun at two

@@ -19,3 +19,6 @@ loadtest/results/
 
 # Python
 __pycache__/
+
+# doctor output
+evidence/

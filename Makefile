@@ -4,11 +4,13 @@
 #   make down   stop and remove the containers (volumes are kept)
 #   make clean  stop and remove containers and volumes
 #   make logs   follow container logs
-#   make test   run all Go unit tests (Java tests are added with the doctor)
+#   make test   run all Go unit tests
+#   make test-java          run the doctor's unit tests (cd doctor && ./gradlew test)
 #   make test-integration   run tests that need the compose stack (make up first)
 #   make loadtest-steady    k6 steady scenario against the running stack
 #   make loadtest-spike     k6 spike scenario (pass K6_ARGS="-e RATE=..." to tune)
 #   make fault-load         15 min of steady load shaped for fault checks (see faults/)
+#   make collect            build the doctor image if needed and write an evidence bundle to evidence/
 
 SHELL   := /bin/bash
 COMPOSE ?= docker compose
@@ -21,7 +23,7 @@ K6      ?= docker run --rm -i --network pipelinemd_default \
 K6_ARGS ?=
 STAMP   := $(shell date +%Y%m%d-%H%M%S)
 
-.PHONY: up down clean logs ps test test-integration build loadtest-steady loadtest-spike fault-load
+.PHONY: up down clean logs ps test test-java test-integration build loadtest-steady loadtest-spike fault-load collect
 
 up:
 	$(COMPOSE) up -d --build --wait --wait-timeout 180
@@ -43,6 +45,9 @@ test:
 	$(GO) vet ./...
 	$(GO) test ./...
 
+test-java:
+	cd doctor && ./gradlew -q test
+
 test-integration:
 	$(GO) test -tags integration -count=1 -v ./ingest/ ./consumer/
 
@@ -63,3 +68,8 @@ loadtest-spike:
 # into consumer duplicates, thresholds off because faults are meant to break them.
 fault-load:
 	$(MAKE) loadtest-steady K6_ARGS="--no-thresholds -e DURATION=15m -e READ_WINDOW=168 -e DUP_PCT=20 $(K6_ARGS)"
+
+# The bind-mount source must exist on the host first; Docker on Colima cannot create it.
+collect:
+	@mkdir -p evidence
+	$(COMPOSE) run --rm --build doctor collect $(ARGS)

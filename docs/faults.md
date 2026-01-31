@@ -61,18 +61,21 @@ The delay is in memory only; a consumer restart clears it.
 | Injected by | `CONFIG SET maxmemory 1mb` and `maxmemory-policy allkeys-lru` on Redis |
 | Reverted by | `CONFIG SET maxmemory 0`, `maxmemory-policy noeviction` |
 | Root cause | Redis evicts dedup keys long before their 24 h TTL, so a repeated `event_id` looks fresh to ingest and is published again |
-| Primary symptom | `redis_evicted_keys_total` rises; `consumer_duplicates_total` rises in step with the duplicate share of the traffic (ingest's own `ingest_duplicates_dropped_total{where="redis"}` goes quiet) |
+| Primary symptom | `redis_evicted_keys_total` rises; `consumer_duplicates_total` rises in line with the duplicate share of the traffic (ingest's own `ingest_duplicates_dropped_total{where="redis"}` goes quiet) |
 | Secondary symptoms | `redis_memory_used_bytes` sits at `redis_memory_max_bytes`; `redis_db_keys` stops growing |
 | Distinguishing evidence | Evictions are the only signal that none of the other faults produce; the consumer still inserts at the incoming rate (duplicates are absorbed by the `events` primary key), lag stays flat, Postgres is quiet, and counts in the rollups stay correct |
 
 Note that duplicates reaching the consumer cost a conflict per row, not
-wrong numbers: the rollups aggregate only inserted rows.
+wrong numbers: the rollups aggregate only inserted rows. Duplicates also
+outlast the revert: keys evicted while the fault was in place stay gone, so
+repeats of those events keep reaching the consumer until the traffic stops
+re-sending them (with `make fault-load`, a few minutes).
 
 ### connection_exhaustion
 
 | | |
 |---|---|
-| Injected by | A detached container (`pipelinemd-fault-connections`) opens `max_connections - superuser_reserved - in_use - 3` connections with `application_name=fault_connection_exhaustion`, runs `BEGIN` on each and holds them idle in transaction |
+| Injected by | A detached container (`pipelinemd-fault-connections`) logs in as the ordinary role `fault_holder` and opens `max_connections - superuser_reserved_connections - reserved_connections - in_use - CONN_MARGIN` connections with `application_name=fault_connection_exhaustion`, runs `BEGIN` on each and holds them idle in transaction. With `CONN_MARGIN=0` every ordinary slot is taken and further ordinary logins fail with `remaining connection slots are reserved`; the doctor role still connects through `reserved_connections` |
 | Reverted by | Removing the container and `pg_terminate_backend` on anything left with that application name |
 | Root cause | Something other than the pipeline holds most of the connection budget |
 | Primary symptom | `sum(pg_stat_activity_count)` sits within a few connections of `pg_settings_max_connections` |
@@ -152,3 +155,50 @@ The `connection_exhaustion` run did not produce pool waits or errors because
 the consumer already held 7 of its 8 connections and never needed another;
 with `CONN_MARGIN=0` or a smaller pool it would. The primary signal, the
 connection count, is unambiguous either way.
+
+## What `doctor collect` shows
+
+Bundles collected under `make fault-load` on the seeded table, two minutes
+after each inject, compared with one taken just before. Every collector
+returned `ok` in every bundle.
+
+| Signal in the bundle | healthy | missing_index | consumer_lag | redis_eviction | connection_exhaustion |
+|---|---|---|---|---|---|
+| `postgres.indexes` has `user_minute_rollups_user_minute_idx` | yes | **no** | yes | yes | yes |
+| `prometheus` rollup seq scans per second | 0 | **9.9** | 0 | 0 | 0 |
+| `prometheus` `/stats` p99 | 21 ms | **10 s** | 16 ms | 26 ms | 52 ms |
+| `prometheus` pool wait per acquire | 0 | **8.4 s** | 0 | 0 | 0 |
+| `kafka` consumer group total lag | 230 | 91,217 | **69,646** | 173 | 88 |
+| `prometheus` `consumer_batch_delay_seconds` | 0 | 0 | **2** | 0 | 0 |
+| `redis.config` maxmemory / policy | 0 / noeviction | same | same | **146 MB / allkeys-lru** | same |
+| `prometheus` evictions per second | 0 | 0 | 0 | **971** | 0 |
+| `prometheus` consumer duplicates per second | 0 | 0 | 0 | **67** | 37 (left over) |
+| `postgres.activity.totals` backends / max | 10 / 100 | 10 / 100 | 9 / 100 | 9 / 100 | **94 / 100** |
+| `postgres.activity` idle in transaction, oldest transaction | 0, 0 s | 0, 2 s | 0, 0 s | 0, 0 s | **85, 127 s** |
+| `postgres.activity.by_application_and_state` top client | consumer 8 | consumer 8 | consumer 7 | consumer 7 | **fault_connection_exhaustion 85** |
+
+Bold marks the signal that names the fault; the others are the secondary
+effects described above. Two readings worth knowing:
+
+- Under `missing_index` the stats query's plan in `top_queries` switches from
+  `user_minute_rollups_user_minute_idx` to `user_minute_rollups_pkey`, not to
+  a sequential scan. The doctor plans the `pg_stat_statements` text with
+  `EXPLAIN (GENERIC_PLAN)`, which has no parameter values and costs a range
+  on the primary key's `minute` prefix as cheaper. The executed queries,
+  which do know the user id, scan the table: the per-table seq scan counters
+  are the reliable signal, and the query plan change (the user index is no longer
+  used) is the corroboration.
+- Lag is high under both `missing_index` and `consumer_lag`. Only the batch
+  delay and the seq scan rate tell them apart, which is the point of
+  collecting both.
+
+With `CONN_MARGIN=0` (every ordinary slot held, 92 of 100 backends plus the
+reserved five), `docker compose run --rm doctor collect` still returns all
+four collectors `ok`, while an ordinary login fails with `FATAL: remaining
+connection slots are reserved for roles with privileges of the
+"pg_use_reserved_connections" role`.
+
+The pipeline's own role, `pipeline`, is the Postgres image's superuser and
+can use every slot, the doctor's reserved ones included. The fault holder is
+therefore an ordinary role, as a real misbehaving client would be. Moving the
+services to a non-superuser role would close that gap for real outages.

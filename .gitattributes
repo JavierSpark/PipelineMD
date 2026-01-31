@@ -1,0 +1,3 @@
+# Windows batch files need CRLF; the Unix launcher needs LF.
+*.bat     text eol=crlf
+gradlew   text eol=lf

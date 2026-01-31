@@ -237,7 +237,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 // readBody reads the whole body into a buffer sized from Content-Length when
-// the client sends one, so io.ReadAll does not grow the buffer step by step.
+// the client sends one, so io.ReadAll does not grow the buffer piece by piece.
 // The extra bytes.MinRead of capacity lets ReadFrom take the final EOF read
 // without growing (it grows whenever fewer than MinRead bytes are free).
 func readBody(r *http.Request, limit int64) ([]byte, error) {

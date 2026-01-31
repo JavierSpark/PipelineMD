@@ -91,6 +91,10 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("REDIS_URL: %w", err)
 	}
+	if opts.ClientName == "" {
+		// Shows up in CLIENT LIST, so the doctor can tell ingest from unknown clients.
+		opts.ClientName = "ingest"
+	}
 	rdb := redis.NewClient(opts)
 	defer rdb.Close()
 	deduper := dedup.New(rdb, ttl, "")

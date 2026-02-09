@@ -11,6 +11,7 @@
 #   make loadtest-spike     k6 spike scenario (pass K6_ARGS="-e RATE=..." to tune)
 #   make fault-load         15 min of steady load shaped for fault checks (see faults/)
 #   make collect            build the doctor image if needed and write an evidence bundle to evidence/
+#   make kb                 start Ollama, pull the embedding model, index the runbooks, run the retrieval test set
 
 SHELL   := /bin/bash
 COMPOSE ?= docker compose
@@ -23,7 +24,7 @@ K6      ?= docker run --rm -i --network pipelinemd_default \
 K6_ARGS ?=
 STAMP   := $(shell date +%Y%m%d-%H%M%S)
 
-.PHONY: up down clean logs ps test test-java test-integration build loadtest-steady loadtest-spike fault-load collect
+.PHONY: up down clean logs ps test test-java test-integration build loadtest-steady loadtest-spike fault-load collect kb
 
 up:
 	$(COMPOSE) up -d --build --wait --wait-timeout 180
@@ -50,6 +51,7 @@ test-java:
 
 test-integration:
 	$(GO) test -tags integration -count=1 -v ./ingest/ ./consumer/
+	cd doctor && DOCTOR_INTEGRATION=1 ./gradlew -q test --tests '*IT'
 
 build:
 	$(COMPOSE) build
@@ -73,3 +75,10 @@ fault-load:
 collect:
 	@mkdir -p evidence
 	$(COMPOSE) run --rm --build doctor collect $(ARGS)
+
+# Local embeddings by default; override EMBED_* to use a hosted endpoint instead.
+kb:
+	$(COMPOSE) --profile local-llm up -d --wait ollama
+	docker exec pipelinemd-ollama ollama pull $${EMBED_MODEL:-nomic-embed-text}
+	$(COMPOSE) run --rm --build doctor index
+	$(COMPOSE) run --rm doctor search --eval /runbooks/retrieval-test.json

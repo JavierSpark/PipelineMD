@@ -1,0 +1,20 @@
+[
+  {"query": "GET /stats latency went from 20 ms to several seconds and pg_stat_user_tables shows seq_scan climbing on user_minute_rollups", "expect": "missing-index"},
+  {"query": "stats endpoint p99 at the 10 second timeout, rollup query mean time hundreds of milliseconds, user index not in pg_indexes", "expect": "missing-index"},
+  {"query": "EXPLAIN shows Parallel Seq Scan on user_minute_rollups with a user_id filter", "expect": "missing-index"},
+  {"query": "consumer group lag keeps growing on all partitions, group is Stable, consumer_batch_delay_seconds is 2", "expect": "consumer-lag"},
+  {"query": "kafka lag rising steadily, batch rate dropped, batch size pinned at maximum, Postgres looks healthy", "expect": "consumer-lag"},
+  {"query": "recent minutes missing from stats while the consumer is up and not rebalancing", "expect": "consumer-lag"},
+  {"query": "redis evicted_keys increasing and consumer_duplicates_total rising while ingest still returns 202", "expect": "redis-eviction"},
+  {"query": "duplicate events reaching Postgres even though ingest dedups with SET NX, maxmemory-policy allkeys-lru", "expect": "redis-eviction"},
+  {"query": "redis memory used sits exactly at maxmemory and the dedup key count stopped growing", "expect": "redis-eviction"},
+  {"query": "94 of 100 Postgres connections in use, 85 idle in transaction from one application_name", "expect": "connection-exhaustion"},
+  {"query": "FATAL remaining connection slots are reserved, consumer pool cannot get connections", "expect": "connection-exhaustion"},
+  {"query": "pg_stat_activity full of idle in transaction sessions with old xact_start from an unknown client", "expect": "connection-exhaustion"},
+  {"query": "every query got slower at once, high blk_read_time, wait events DataFileRead", "expect": "slow-disk-io"},
+  {"query": "consumer group state keeps flipping to PreparingRebalance and the generation number climbs every few seconds", "expect": "kafka-rebalancing-storm"},
+  {"query": "sessions waiting with wait_event_type Lock behind an ALTER TABLE", "expect": "lock-contention"},
+  {"query": "n_dead_tup much larger than n_live_tup and table size growing with stable row count", "expect": "table-bloat-autovacuum"},
+  {"query": "ingest returns 503 on every request and logs OOM command not allowed when used memory > maxmemory", "expect": "redis-oom-write-outage"},
+  {"query": "producer errors NOT_ENOUGH_REPLICAS and under-replicated partitions, broker volume almost full", "expect": "kafka-broker-disk-full"}
+]

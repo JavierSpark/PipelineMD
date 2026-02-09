@@ -21,7 +21,12 @@ public record Config(
         Duration collectorTimeout,
         Path outDir,
         Duration promRange,
-        Duration promStep) {
+        Duration promStep,
+        String embedBaseUrl,
+        String embedModel,
+        String embedApiKey,
+        int embedDim,
+        Path runbooksDir) {
 
     public static Config fromEnv(Map<String, String> env) {
         return new Config(
@@ -32,7 +37,16 @@ public record Config(
                 Duration.ofSeconds(parseLong(env, "DOCTOR_COLLECT_TIMEOUT", 20)),
                 Path.of(env.getOrDefault("DOCTOR_OUT_DIR", "evidence")),
                 Duration.ofMinutes(parseLong(env, "DOCTOR_PROM_RANGE_MINUTES", 15)),
-                Duration.ofSeconds(parseLong(env, "DOCTOR_PROM_STEP_SECONDS", 15)));
+                Duration.ofSeconds(parseLong(env, "DOCTOR_PROM_STEP_SECONDS", 15)),
+                stripSlash(env.getOrDefault("EMBED_BASE_URL", "http://localhost:11434/v1")),
+                env.getOrDefault("EMBED_MODEL", "nomic-embed-text"),
+                env.getOrDefault("EMBED_API_KEY", ""),
+                (int) parseLong(env, "EMBED_DIM", 768),
+                Path.of(env.getOrDefault("RUNBOOKS_DIR", "runbooks")));
+    }
+
+    private static String stripSlash(String s) {
+        return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
     }
 
     private static long parseLong(Map<String, String> env, String key, long def) {

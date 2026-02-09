@@ -146,8 +146,35 @@ services:
       REDIS_URL: redis://redis:6379/0
       PROM_URL: http://prometheus:9090
       DOCTOR_OUT_DIR: /evidence
+      RUNBOOKS_DIR: /runbooks
+      # Any OpenAI-compatible embeddings endpoint. Defaults to the local
+      # Ollama service below; for a hosted one set EMBED_BASE_URL, EMBED_MODEL,
+      # EMBED_DIM and EMBED_API_KEY in the shell or an .env file.
+      EMBED_BASE_URL: ${EMBED_BASE_URL:-http://ollama:11434/v1}
+      EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
+      EMBED_DIM: ${EMBED_DIM:-768}
+      EMBED_API_KEY: ${EMBED_API_KEY:-}
     volumes:
       - ./evidence:/evidence
+      - ./runbooks:/runbooks:ro
+
+  # Local OpenAI-compatible model server, opt-in:
+  #   docker compose --profile local-llm up -d ollama
+  #   docker compose exec ollama ollama pull nomic-embed-text
+  ollama:
+    image: ollama/ollama:0.9.6
+    container_name: pipelinemd-ollama
+    profiles: ["local-llm"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
 
   # --- observability -------------------------------------------------------
 
@@ -232,3 +259,4 @@ volumes:
   kafka-data:
   postgres-data:
   prometheus-data:
+  ollama-data:

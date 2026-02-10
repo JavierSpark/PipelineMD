@@ -10,7 +10,6 @@ import java.sql.Connection;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -62,7 +61,10 @@ class VectorStoreIT {
     @BeforeEach
     void open() throws Exception {
         Assumptions.assumeTrue(System.getenv("DOCTOR_INTEGRATION") != null, "set DOCTOR_INTEGRATION to run");
-        conn = KnowledgeBase.connect(Config.fromEnv(System.getenv()));
+        // Always as the doctor role, so missing grants show up here. PG_URL is
+        // not used: the Go integration tests point it at the superuser.
+        String url = System.getenv().getOrDefault("DOCTOR_IT_PG_URL", "postgres://doctor:doctor@localhost:5432/pipeline");
+        conn = KnowledgeBase.connect(Config.fromEnv(java.util.Map.of("PG_URL", url)));
         store = new VectorStore("doctor", prefix);
     }
 
@@ -71,7 +73,6 @@ class VectorStoreIT {
         if (conn != null) {
             try (Statement st = conn.createStatement()) {
                 st.execute("DROP TABLE IF EXISTS doctor." + prefix + "runbook_chunks");
-                st.execute("DROP TABLE IF EXISTS doctor." + prefix + "kb_meta");
             }
             conn.close();
         }
@@ -123,6 +124,62 @@ class VectorStoreIT {
     }
 
     @Test
+    void searchSeesPastTheHnswDefaultCandidateLimit() throws Exception {
+        // 60 near-identical chunks of one document crowd the nearest 40; the
+        // second document must still be found when the HNSW index is used.
+        MarkdownChunker ch = new MarkdownChunker();
+        List<Chunk> all = new ArrayList<>();
+        StringBuilder crowd = new StringBuilder("# Crowd\n");
+        for (int i = 0; i < 60; i++) {
+            crowd.append("## S").append(i).append("\nalpha beta gamma\n");
+        }
+        all.addAll(ch.chunk("crowd", crowd.toString()));
+        all.addAll(ch.chunk("other", "# Other\n## S\nalpha delta epsilon\n"));
+        WordEmbedder e = new WordEmbedder("words-v1", 64);
+        store.index(conn, all, e, false);
+        try (Statement st = conn.createStatement()) {
+            st.execute("SET enable_seqscan = off");
+        }
+        try {
+            List<VectorStore.Hit> hits = store.search(conn, e.embed(List.of("alpha beta gamma")).get(0), "words-v1", 5);
+            assertEquals(List.of("crowd", "other"), hits.stream().map(VectorStore.Hit::source).toList());
+        } finally {
+            try (Statement st = conn.createStatement()) {
+                st.execute("RESET enable_seqscan");
+            }
+        }
+    }
+
+    @Test
+    void emptyCorpusIsRefusedAndKeepsTheIndex() throws Exception {
+        WordEmbedder e = new WordEmbedder("words-v1", 64);
+        store.index(conn, corpus(""), e, false);
+        assertThrows(IllegalArgumentException.class, () -> store.index(conn, List.of(), e, false));
+        assertEquals(6, store.meta(conn).chunks());
+    }
+
+    @Test
+    void searchJoinsACallerTransactionWithoutCommittingIt() throws Exception {
+        WordEmbedder e = new WordEmbedder("words-v1", 64);
+        store.index(conn, corpus(""), e, false);
+        conn.setAutoCommit(false);
+        try (Statement st = conn.createStatement()) {
+            st.execute("CREATE TEMP TABLE caller_work (x int) ON COMMIT DROP");
+            st.execute("INSERT INTO caller_work VALUES (1)");
+        }
+        store.search(conn, e.embed(List.of("seq_scan rollups")).get(0), "words-v1", 2);
+        assertFalse(conn.getAutoCommit(), "search must not change the caller's autocommit mode");
+        try (Statement st = conn.createStatement(); var rs = st.executeQuery("SELECT count(*) FROM caller_work")) {
+            rs.next();
+            assertEquals(1, rs.getInt(1), "caller's uncommitted work is still there, so search did not commit it");
+        }
+        conn.rollback();
+        conn.setAutoCommit(true);
+        assertThrows(IllegalArgumentException.class, () -> store.searchChecked(conn, new float[64], 0));
+        assertTrue(conn.getAutoCommit());
+    }
+
+    @Test
     void failingEmbedderLeavesIndexUntouched() throws Exception {
         WordEmbedder e = new WordEmbedder("words-v1", 64);
         store.index(conn, corpus(""), e, false);
@@ -133,6 +190,5 @@ class VectorStoreIT {
         };
         assertThrows(java.io.IOException.class, () -> store.index(conn, corpus(" changed"), broken, false));
         assertEquals(6, store.meta(conn).chunks());
-        assertEquals(Map.of(), Map.of());
     }
 }

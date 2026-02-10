@@ -10,8 +10,9 @@ import java.util.stream.Stream;
 
 /**
  * Splits markdown runbooks into chunks at second-level headings. A section
- * longer than {@link #maxChars} is split further at blank lines, so every
- * chunk stays a readable unit and fits comfortably in an embedding request.
+ * longer than {@link #maxChars} is split further at blank lines, then at line
+ * ends and spaces if a single paragraph is still too long, so no chunk
+ * exceeds the limit and each fits comfortably in an embedding request.
  */
 public final class MarkdownChunker {
     private final int maxChars;
@@ -80,7 +81,7 @@ public final class MarkdownChunker {
             return out;
         }
         StringBuilder cur = new StringBuilder();
-        for (String para : text.split("\n\\s*\n")) {
+        for (String para : pieces(text)) {
             if (cur.length() > 0 && cur.length() + para.length() + 2 > maxChars) {
                 out.add(cur.toString().strip());
                 cur.setLength(0);
@@ -90,6 +91,53 @@ public final class MarkdownChunker {
         if (cur.length() > 0) {
             out.add(cur.toString().strip());
         }
+        return out;
+    }
+
+    /**
+     * Paragraphs, with any paragraph longer than maxChars broken at line
+     * ends and, failing that, at spaces (or hard at maxChars), so no chunk
+     * can exceed the limit.
+     */
+    private List<String> pieces(String text) {
+        List<String> out = new ArrayList<>();
+        for (String para : text.split("\n\\s*\n")) {
+            if (para.length() <= maxChars) {
+                out.add(para);
+                continue;
+            }
+            StringBuilder cur = new StringBuilder();
+            for (String line : para.split("\n")) {
+                for (String part : hardWrap(line)) {
+                    if (cur.length() > 0 && cur.length() + part.length() + 1 > maxChars) {
+                        out.add(cur.toString());
+                        cur.setLength(0);
+                    }
+                    if (cur.length() > 0) {
+                        cur.append('\n');
+                    }
+                    cur.append(part);
+                }
+            }
+            if (cur.length() > 0) {
+                out.add(cur.toString());
+            }
+        }
+        return out;
+    }
+
+    private List<String> hardWrap(String line) {
+        List<String> out = new ArrayList<>();
+        String rest = line;
+        while (rest.length() > maxChars) {
+            int cut = rest.lastIndexOf(' ', maxChars);
+            if (cut <= 0) {
+                cut = maxChars;
+            }
+            out.add(rest.substring(0, cut));
+            rest = rest.substring(cut).stripLeading();
+        }
+        out.add(rest);
         return out;
     }
 }

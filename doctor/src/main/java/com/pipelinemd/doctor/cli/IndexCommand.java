@@ -34,6 +34,10 @@ public final class IndexCommand implements Callable<Integer> {
         Config cfg = Config.fromEnv(env);
         Path root = dir == null ? cfg.runbooksDir() : dir;
         List<Chunk> chunks = new MarkdownChunker().chunkDirectory(root);
+        if (chunks.isEmpty()) {
+            throw new IllegalArgumentException("no markdown runbooks found in " + root.toAbsolutePath()
+                    + "; check --dir or RUNBOOKS_DIR (the existing index was left as it was)");
+        }
         long docs = chunks.stream().map(Chunk::source).distinct().count();
         Embedder embedder = KnowledgeBase.embedder(cfg, new ObjectMapper());
         out.printf("indexing %d chunks from %d documents in %s with %s (%d dims) at %s%n",

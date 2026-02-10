@@ -51,7 +51,7 @@ test-java:
 
 test-integration:
 	$(GO) test -tags integration -count=1 -v ./ingest/ ./consumer/
-	cd doctor && DOCTOR_INTEGRATION=1 ./gradlew -q test --tests '*IT'
+	cd doctor && DOCTOR_INTEGRATION=1 ./gradlew -q test --tests '*IT' --rerun
 
 build:
 	$(COMPOSE) build
@@ -76,9 +76,14 @@ collect:
 	@mkdir -p evidence
 	$(COMPOSE) run --rm --build doctor collect $(ARGS)
 
-# Local embeddings by default; override EMBED_* to use a hosted endpoint instead.
+# Local embeddings by default. With EMBED_BASE_URL set in the shell or .env
+# (a hosted endpoint) Ollama is not started and nothing is pulled; otherwise
+# it pulls EMBED_MODEL, the same model compose passes to the doctor.
 kb:
-	$(COMPOSE) --profile local-llm up -d --wait ollama
-	docker exec pipelinemd-ollama ollama pull $${EMBED_MODEL:-nomic-embed-text}
+	@set -a; [ -f .env ] && . ./.env; set +a; \
+	if [ -z "$$EMBED_BASE_URL" ]; then \
+	  $(COMPOSE) --profile local-llm up -d --wait ollama && \
+	  docker exec pipelinemd-ollama ollama pull $${EMBED_MODEL:-nomic-embed-text}; \
+	fi
 	$(COMPOSE) run --rm --build doctor index
 	$(COMPOSE) run --rm doctor search --eval /runbooks/retrieval-test.json

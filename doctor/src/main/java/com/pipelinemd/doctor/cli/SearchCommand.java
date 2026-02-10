@@ -45,6 +45,14 @@ public final class SearchCommand implements Callable<Integer> {
             err.println("search: give either a query or --eval <file>");
             return 2;
         }
+        if (k < 1) {
+            err.println("search: -k must be at least 1");
+            return 2;
+        }
+        if (query != null && query.isBlank()) {
+            err.println("search: the query is empty");
+            return 2;
+        }
         Config cfg = Config.fromEnv(env);
         ObjectMapper mapper = new ObjectMapper();
         Embedder embedder = KnowledgeBase.embedder(cfg, mapper);
@@ -73,15 +81,28 @@ public final class SearchCommand implements Callable<Integer> {
 
     private int runEval(Connection c, VectorStore store, Embedder embedder, ObjectMapper mapper) throws Exception {
         JsonNode cases = mapper.readTree(Files.readString(eval));
+        if (!cases.isArray() || cases.isEmpty()) {
+            err.println("search: " + eval + " must be a non-empty JSON array of {\"query\", \"expect\"}");
+            return 2;
+        }
         List<String> queries = new ArrayList<>();
-        cases.forEach(n -> queries.add(n.path("query").asText()));
+        int idx = 0;
+        for (JsonNode n : cases) {
+            if (n.path("query").asText("").isBlank() || n.path("expect").asText("").isBlank()) {
+                err.println("search: case " + idx + " in " + eval + " needs a non-empty \"query\" and \"expect\"");
+                return 2;
+            }
+            queries.add(n.get("query").asText());
+            idx++;
+        }
+        store.requireCompatible(c, embedder.model(), embedder.dimension());
         List<float[]> vectors = embedder.embed(queries);
         int hit1 = 0;
         int hit3 = 0;
         int i = 0;
         for (JsonNode n : cases) {
             String expect = n.path("expect").asText();
-            List<VectorStore.Hit> hits = store.search(c, vectors.get(i++), embedder.model(), Math.max(3, k));
+            List<VectorStore.Hit> hits = store.searchChecked(c, vectors.get(i++), Math.max(3, k));
             int rank = -1;
             for (int r = 0; r < hits.size(); r++) {
                 if (hits.get(r).source().equals(expect)) {

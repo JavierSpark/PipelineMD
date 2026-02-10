@@ -12,26 +12,24 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Runbook chunks and their vectors in pgvector, inside the doctor's own
- * schema (the only place the doctor writes). A one-row meta table records
- * the embedding model and dimension the vectors were built with; if either
- * differs from the configuration, {@link #index} drops and rebuilds the
- * table rather than mixing vectors from two models, and {@link #search}
- * refuses to run.
+ * Runbook chunks and their vectors in pgvector: one table in the doctor's own
+ * schema, the only place the doctor writes. Every row records the embedding
+ * model and dimension it was built with. If either differs from the
+ * configuration, {@link #index} drops and rebuilds the table rather than
+ * mixing vectors from two models, and {@link #search} refuses to run.
  */
 public final class VectorStore {
-    private final String schema;
-    private final String chunks;
-    private final String meta;
+    /** Nearest chunks considered per search before grouping by document. */
+    static final int CANDIDATES = 200;
 
-    /** Tables {@code <schema>.<prefix>chunks} and {@code <schema>.<prefix>meta}. */
+    private final String chunks;
+
+    /** Table {@code <schema>.<prefix>runbook_chunks}. */
     public VectorStore(String schema, String prefix) {
         if (!schema.matches("[a-z_][a-z0-9_]*") || !prefix.matches("[a-z0-9_]*")) {
             throw new IllegalArgumentException("bad schema or table prefix");
         }
-        this.schema = schema;
         this.chunks = schema + "." + prefix + "runbook_chunks";
-        this.meta = schema + "." + prefix + "kb_meta";
     }
 
     public VectorStore() {
@@ -44,15 +42,36 @@ public final class VectorStore {
 
     public record Hit(String source, String title, String section, int ordinal, String text, double score) {}
 
-    /** The model and dimension the stored vectors were built with, or null if nothing is indexed. */
+    /**
+     * The model and dimension the stored vectors were built with, or null if
+     * nothing is indexed. Rows built with more than one model (which index
+     * never produces) also count as no usable index.
+     */
     public Meta meta(Connection c) throws SQLException {
-        if (!tableExists(c, meta)) {
+        if (!tableExists(c)) {
             return null;
         }
         try (Statement st = c.createStatement();
-             ResultSet rs = st.executeQuery("SELECT model, dim, (SELECT count(*) FROM " + chunks + ") FROM " + meta)) {
-            return rs.next() ? new Meta(rs.getString(1), rs.getInt(2), rs.getLong(3)) : null;
+             ResultSet rs = st.executeQuery("SELECT model, dim, count(*) FROM " + chunks + " GROUP BY model, dim")) {
+            if (!rs.next()) {
+                return null;
+            }
+            Meta m = new Meta(rs.getString(1), rs.getInt(2), rs.getLong(3));
+            return rs.next() ? null : m;
         }
+    }
+
+    /** Throws unless the index exists and was built with this model and dimension. */
+    public Meta requireCompatible(Connection c, String model, int dimension) throws SQLException {
+        Meta m = meta(c);
+        if (m == null) {
+            throw new IllegalStateException("no runbook index yet; run `doctor index` first");
+        }
+        if (!m.model().equals(model) || m.dimension() != dimension) {
+            throw new IllegalStateException("index was built with " + m.model() + " (" + m.dimension()
+                    + " dimensions) but the configuration uses " + model + " (" + dimension + "); run `doctor index` to rebuild");
+        }
+        return m;
     }
 
     /**
@@ -61,6 +80,9 @@ public final class VectorStore {
      * everything when the model or dimension changed or when forced.
      */
     public IndexResult index(Connection c, List<Chunk> all, Embedder embedder, boolean force) throws Exception {
+        if (all.isEmpty()) {
+            throw new IllegalArgumentException("no chunks to index; refusing to empty the existing index");
+        }
         Meta m = meta(c);
         String reason = null;
         if (force) {
@@ -72,7 +94,8 @@ public final class VectorStore {
         } else if (m.dimension() != embedder.dimension()) {
             reason = "dimension changed from " + m.dimension() + " to " + embedder.dimension();
         }
-        boolean rebuild = reason != null;
+        final boolean rebuild = reason != null;
+        final String why = reason;
 
         Map<String, String> existing = rebuild ? Map.of() : storedHashes(c);
         List<Chunk> toEmbed = new ArrayList<>();
@@ -87,27 +110,20 @@ public final class VectorStore {
         // Embed before touching the database, so a failing endpoint leaves the index as it was.
         List<float[]> vectors = embedder.embed(toEmbed.stream().map(Chunk::embeddingText).toList());
 
-        boolean auto = c.getAutoCommit();
-        c.setAutoCommit(false);
-        try (Statement st = c.createStatement()) {
-            if (rebuild) {
-                st.execute("DROP TABLE IF EXISTS " + chunks);
-                st.execute("DROP TABLE IF EXISTS " + meta);
-                st.execute("""
-                        CREATE TABLE %s (
-                          source text NOT NULL, title text NOT NULL, section text NOT NULL, ordinal int NOT NULL,
-                          content text NOT NULL, content_sha256 text NOT NULL,
-                          model text NOT NULL, dim int NOT NULL, embedding public.vector(%d) NOT NULL,
-                          indexed_at timestamptz NOT NULL DEFAULT now(),
-                          PRIMARY KEY (source, ordinal))""".formatted(chunks, embedder.dimension()));
-                if (embedder.dimension() <= 2000) {
-                    st.execute("CREATE INDEX ON " + chunks + " USING hnsw (embedding public.vector_cosine_ops)");
-                }
-                st.execute("CREATE TABLE " + meta + " (model text NOT NULL, dim int NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())");
-                try (PreparedStatement ps = c.prepareStatement("INSERT INTO " + meta + " (model, dim) VALUES (?, ?)")) {
-                    ps.setString(1, embedder.model());
-                    ps.setInt(2, embedder.dimension());
-                    ps.executeUpdate();
+        return inTransaction(c, () -> {
+            try (Statement st = c.createStatement()) {
+                if (rebuild) {
+                    st.execute("DROP TABLE IF EXISTS " + chunks);
+                    st.execute("""
+                            CREATE TABLE %s (
+                              source text NOT NULL, title text NOT NULL, section text NOT NULL, ordinal int NOT NULL,
+                              content text NOT NULL, content_sha256 text NOT NULL,
+                              model text NOT NULL, dim int NOT NULL, embedding public.vector(%d) NOT NULL,
+                              indexed_at timestamptz NOT NULL DEFAULT now(),
+                              PRIMARY KEY (source, ordinal))""".formatted(chunks, embedder.dimension()));
+                    if (embedder.dimension() <= 2000) {
+                        st.execute("CREATE INDEX ON " + chunks + " USING hnsw (embedding public.vector_cosine_ops)");
+                    }
                 }
             }
             int deleted = 0;
@@ -144,50 +160,95 @@ public final class VectorStore {
                 }
                 up.executeBatch();
             }
-            st.execute("UPDATE " + meta + " SET updated_at = now()");
-            c.commit();
-            return new IndexResult(rebuild, reason, all.size(), toEmbed.size(), all.size() - toEmbed.size(), deleted);
-        } catch (Exception e) {
-            c.rollback();
-            throw e;
-        } finally {
-            c.setAutoCommit(auto);
-        }
+            return new IndexResult(rebuild, why, all.size(), toEmbed.size(), all.size() - toEmbed.size(), deleted);
+        });
     }
 
     /**
      * The best-matching runbooks for a query vector: each document appears
-     * once, with its closest chunk. Score is cosine similarity (1 is identical).
+     * once, with its closest chunk. Score is cosine similarity (1 is
+     * identical). Checks compatibility first; see {@link #searchChecked} to
+     * skip that when the caller already did.
      */
     public List<Hit> search(Connection c, float[] query, String model, int k) throws SQLException {
-        Meta m = meta(c);
-        if (m == null) {
-            throw new IllegalStateException("no runbook index yet; run `doctor index` first");
+        requireCompatible(c, model, query.length);
+        return searchChecked(c, query, k);
+    }
+
+    /** {@link #search} without the compatibility check, for callers that ran {@link #requireCompatible} once. */
+    public List<Hit> searchChecked(Connection c, float[] query, int k) throws SQLException {
+        if (k < 1) {
+            throw new IllegalArgumentException("k must be at least 1, got " + k);
         }
-        if (!m.model().equals(model) || m.dimension() != query.length) {
-            throw new IllegalStateException("index was built with " + m.model() + " (" + m.dimension()
-                    + " dimensions) but the configuration uses " + model + " (" + query.length + "); run `doctor index` to rebuild");
-        }
-        List<Hit> hits = new ArrayList<>();
-        try (PreparedStatement ps = c.prepareStatement("""
-                SELECT source, title, section, ordinal, content, score FROM (
-                  SELECT DISTINCT ON (source) source, title, section, ordinal, content,
-                         1 - (embedding <=> ?::public.vector) AS score
-                  FROM (SELECT * FROM %s ORDER BY embedding <=> ?::public.vector LIMIT 200) nearest
-                  ORDER BY source, embedding <=> ?::public.vector) best
-                ORDER BY score DESC LIMIT ?""".formatted(chunks))) {
-            String v = literal(query);
-            ps.setString(1, v);
-            ps.setString(2, v);
-            ps.setString(3, v);
-            ps.setInt(4, k);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    hits.add(new Hit(rs.getString(1), rs.getString(2), rs.getString(3), rs.getInt(4), rs.getString(5), rs.getDouble(6)));
+        return inTransaction(c, () -> {
+            // The HNSW index returns at most hnsw.ef_search rows (default 40)
+            // whatever the LIMIT; raise it for this transaction so the nearest
+            // CANDIDATES chunks really are that many once the planner uses it.
+            try (Statement st = c.createStatement()) {
+                st.execute("SET LOCAL hnsw.ef_search = " + CANDIDATES);
+            }
+            List<Hit> hits = new ArrayList<>();
+            try (PreparedStatement ps = c.prepareStatement("""
+                    SELECT source, title, section, ordinal, content, 1 - dist AS score FROM (
+                      SELECT DISTINCT ON (source) source, title, section, ordinal, content, dist
+                      FROM (SELECT source, title, section, ordinal, content, embedding <=> ?::public.vector AS dist
+                            FROM %s ORDER BY dist LIMIT %d) nearest
+                      ORDER BY source, dist) best
+                    ORDER BY dist LIMIT ?""".formatted(chunks, CANDIDATES))) {
+                ps.setString(1, literal(query));
+                ps.setInt(2, k);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        hits.add(new Hit(rs.getString(1), rs.getString(2), rs.getString(3), rs.getInt(4), rs.getString(5), rs.getDouble(6)));
+                    }
                 }
             }
+            return hits;
+        });
+    }
+
+    @FunctionalInterface
+    private interface Work<T> {
+        T run() throws Exception;
+    }
+
+    /**
+     * Runs work in a transaction. If the caller already has one open
+     * (autocommit off), the work joins it and the caller decides when to
+     * commit; otherwise this opens one, commits it, and restores autocommit
+     * whatever happens.
+     */
+    private static <T> T inTransaction(Connection c, Work<T> work) throws SQLException {
+        boolean own = c.getAutoCommit();
+        try {
+            if (own) {
+                c.setAutoCommit(false);
+            }
+            T result = work.run();
+            if (own) {
+                c.commit();
+            }
+            return result;
+        } catch (Exception e) {
+            if (own) {
+                try {
+                    c.rollback();
+                } catch (SQLException suppressed) {
+                    e.addSuppressed(suppressed);
+                }
+            }
+            if (e instanceof SQLException se) {
+                throw se;
+            }
+            if (e instanceof RuntimeException re) {
+                throw re;
+            }
+            throw new SQLException(e.getMessage(), e);
+        } finally {
+            if (own) {
+                c.setAutoCommit(true);
+            }
         }
-        return hits;
     }
 
     private Map<String, String> storedHashes(Connection c) throws SQLException {
@@ -200,9 +261,9 @@ public final class VectorStore {
         return out;
     }
 
-    private boolean tableExists(Connection c, String qualified) throws SQLException {
+    private boolean tableExists(Connection c) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement("SELECT to_regclass(?) IS NOT NULL")) {
-            ps.setString(1, qualified);
+            ps.setString(1, chunks);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() && rs.getBoolean(1);
             }
@@ -227,9 +288,5 @@ public final class VectorStore {
             sb.append(v[i]);
         }
         return sb.append(']').toString();
-    }
-
-    public String schema() {
-        return schema;
     }
 }

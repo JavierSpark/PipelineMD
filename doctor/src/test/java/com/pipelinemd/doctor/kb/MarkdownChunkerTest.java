@@ -35,6 +35,21 @@ class MarkdownChunkerTest {
     }
 
     @Test
+    void oversizedParagraphIsHardSplit() {
+        String longLine = "token ".repeat(300).strip();              // ~1,800 chars, no newline
+        String block = ("log line " + "x".repeat(60) + "\n").repeat(40); // ~2,800 chars, no blank line
+        String noSpaces = "y".repeat(1000);
+        List<Chunk> cs = new MarkdownChunker(400).chunk("t", "# T\n## S\n" + longLine + "\n\n" + block + "\n" + noSpaces);
+        assertTrue(cs.size() > 5, "split into several chunks, got " + cs.size());
+        for (Chunk c : cs) {
+            assertTrue(c.text().length() <= 400, "chunk of " + c.text().length() + " chars");
+        }
+        String joined = String.join(" ", cs.stream().map(Chunk::text).toList()).replaceAll("\\s+", "");
+        String original = (longLine + block + noSpaces).replaceAll("\\s+", "");
+        assertEquals(original, joined, "no text lost or reordered");
+    }
+
+    @Test
     void hashChangesWithContent() {
         Chunk a = new Chunk("s", "T", "S", 0, "one");
         Chunk b = new Chunk("s", "T", "S", 0, "two");

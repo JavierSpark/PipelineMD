@@ -12,6 +12,7 @@
 #   make fault-load         15 min of steady load shaped for fault checks (see faults/)
 #   make collect            build the doctor image if needed and write an evidence bundle to evidence/
 #   make kb                 start Ollama, pull the embedding model, index the runbooks, run the retrieval test set
+#   make diagnose           collect and diagnose with the configured LLM (ARGS="--dry-run" to skip the model)
 
 SHELL   := /bin/bash
 COMPOSE ?= docker compose
@@ -24,7 +25,7 @@ K6      ?= docker run --rm -i --network pipelinemd_default \
 K6_ARGS ?=
 STAMP   := $(shell date +%Y%m%d-%H%M%S)
 
-.PHONY: up down clean logs ps test test-java test-integration build loadtest-steady loadtest-spike fault-load collect kb
+.PHONY: up down clean logs ps test test-java test-integration build loadtest-steady loadtest-spike fault-load collect kb diagnose
 
 up:
 	$(COMPOSE) up -d --build --wait --wait-timeout 180
@@ -87,3 +88,7 @@ kb:
 	fi
 	$(COMPOSE) run --rm --build doctor index
 	$(COMPOSE) run --rm doctor search --eval /runbooks/retrieval-test.json
+
+diagnose:
+	@mkdir -p evidence
+	$(COMPOSE) run --rm --build doctor diagnose $(ARGS)

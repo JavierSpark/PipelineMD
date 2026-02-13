@@ -26,7 +26,14 @@ public record Config(
         String embedModel,
         String embedApiKey,
         int embedDim,
-        Path runbooksDir) {
+        Path runbooksDir,
+        String llmBaseUrl,
+        String llmModel,
+        String llmApiKey,
+        boolean llmJsonMode,
+        Duration llmTimeout,
+        int evidenceTokenBudget,
+        int runbookTokenBudget) {
 
     public static Config fromEnv(Map<String, String> env) {
         return new Config(
@@ -42,7 +49,14 @@ public record Config(
                 env.getOrDefault("EMBED_MODEL", "nomic-embed-text"),
                 env.getOrDefault("EMBED_API_KEY", ""),
                 (int) parseLong(env, "EMBED_DIM", 768),
-                Path.of(env.getOrDefault("RUNBOOKS_DIR", "runbooks")));
+                Path.of(env.getOrDefault("RUNBOOKS_DIR", "runbooks")),
+                stripSlash(env.getOrDefault("LLM_BASE_URL", "http://localhost:11434/v1")),
+                env.getOrDefault("LLM_MODEL", "qwen2.5:7b-instruct"),
+                env.getOrDefault("LLM_API_KEY", ""),
+                !"false".equalsIgnoreCase(env.getOrDefault("LLM_JSON_MODE", "true").trim()),
+                Duration.ofSeconds(parseLong(env, "LLM_TIMEOUT_SECONDS", 180)),
+                (int) parseLong(env, "EVIDENCE_TOKEN_BUDGET", 3000),
+                (int) parseLong(env, "RUNBOOK_TOKEN_BUDGET", 1500));
     }
 
     private static String stripSlash(String s) {

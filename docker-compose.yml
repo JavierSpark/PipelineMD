@@ -154,13 +154,24 @@ services:
       EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
       EMBED_DIM: ${EMBED_DIM:-768}
       EMBED_API_KEY: ${EMBED_API_KEY:-}
+      # Any OpenAI-compatible chat endpoint for `doctor diagnose`. Defaults to a
+      # model on the local Ollama service (pull it first); set LLM_* for a
+      # hosted one. LLM_JSON_MODE=false for servers that reject response_format.
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
+      LLM_MODEL: ${LLM_MODEL:-qwen2.5:7b-instruct}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_JSON_MODE: ${LLM_JSON_MODE:-true}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-180}
+      EVIDENCE_TOKEN_BUDGET: ${EVIDENCE_TOKEN_BUDGET:-3000}
+      RUNBOOK_TOKEN_BUDGET: ${RUNBOOK_TOKEN_BUDGET:-1500}
     volumes:
       - ./evidence:/evidence
       - ./runbooks:/runbooks:ro
 
   # Local OpenAI-compatible model server, opt-in:
   #   docker compose --profile local-llm up -d ollama
-  #   docker compose exec ollama ollama pull nomic-embed-text
+  #   docker compose exec ollama ollama pull nomic-embed-text      # embeddings
+  #   docker compose exec ollama ollama pull qwen2.5:7b-instruct   # chat, for diagnose
   ollama:
     image: ollama/ollama:0.9.6
     container_name: pipelinemd-ollama

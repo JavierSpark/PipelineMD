@@ -24,9 +24,11 @@ dependencies {
     implementation("org.apache.kafka:kafka-clients:4.0.0")
     implementation("redis.clients:jedis:5.2.0")
     implementation("org.slf4j:slf4j-simple:2.0.17")
+    implementation("com.networknt:json-schema-validator:1.5.6")
 
     testImplementation(platform("org.junit:junit-bom:5.12.2"))
     testImplementation("org.junit.jupiter:junit-jupiter")
+    testImplementation("org.junit.jupiter:junit-jupiter-params")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

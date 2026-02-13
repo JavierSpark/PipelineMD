@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pipelinemd/improvement-plan.schema.json",
+  "title": "Improvement plan returned by the model",
+  "type": "object",
+  "required": ["fault_class", "summary", "findings"],
+  "properties": {
+    "fault_class": {
+      "enum": ["missing_index", "consumer_lag", "redis_eviction", "connection_exhaustion", "healthy", "unknown"]
+    },
+    "summary": { "type": "string", "minLength": 1 },
+    "root_cause": { "type": "string" },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["title", "role", "evidence", "suggested_fix", "expected_impact", "confidence"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1 },
+          "role": { "enum": ["root_cause", "secondary_symptom", "observation"] },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["ref", "value"],
+              "properties": {
+                "ref": { "type": "string", "minLength": 1 },
+                "value": { "type": ["string", "number", "boolean"] }
+              }
+            }
+          },
+          "suggested_fix": { "type": "string" },
+          "expected_impact": { "type": "string" },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+        }
+      }
+    }
+  }
+}

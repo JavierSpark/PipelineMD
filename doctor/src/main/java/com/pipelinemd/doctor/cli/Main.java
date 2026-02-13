@@ -6,7 +6,7 @@ import picocli.CommandLine.Command;
 /** Entry point: {@code doctor <subcommand>}. */
 @Command(name = "doctor", mixinStandardHelpOptions = true, version = "doctor 0.1.0",
         description = "Read-only diagnostics for the event pipeline.",
-        subcommands = {CollectCommand.class, IndexCommand.class, SearchCommand.class})
+        subcommands = {CollectCommand.class, IndexCommand.class, SearchCommand.class, DiagnoseCommand.class})
 public final class Main implements Runnable {
     static {
         if (System.getProperty("org.slf4j.simpleLogger.defaultLogLevel") == null) {

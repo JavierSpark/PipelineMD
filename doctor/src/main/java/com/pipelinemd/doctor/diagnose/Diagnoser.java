@@ -83,6 +83,7 @@ public final class Diagnoser {
         List<ChatClient.Message> convo = new ArrayList<>(p.messages());
         ObjectNode plan = null;
         List<String> attemptErrors = new ArrayList<>();
+        String rejected = null;
         int attempts = 0;
         for (int attempt = 1; attempt <= 2 && plan == null; attempt++) {
             attempts = attempt;
@@ -98,6 +99,7 @@ public final class Diagnoser {
                 plan = parsed.plan();
             } else {
                 attemptErrors.add("attempt " + attempt + ": " + String.join("; ", parsed.errors()));
+                rejected = reply;
                 convo.add(new ChatClient.Message("assistant", reply));
                 convo.add(new ChatClient.Message("user", "Your reply was rejected: " + String.join("; ", parsed.errors())
                         + ". Reply again with one corrected JSON object only, in the required shape."));
@@ -121,6 +123,10 @@ public final class Diagnoser {
         if (!attemptErrors.isEmpty()) {
             ArrayNode errs = meta.putArray("llm_errors");
             attemptErrors.forEach(errs::add);
+        }
+        if (plan == null && rejected != null) {
+            // The last reply that failed validation, for whoever debugs the prompt or the model.
+            meta.put("rejected_reply", rejected.length() > 4000 ? rejected.substring(0, 4000) + "..." : rejected);
         }
         meta.put("evidence_collected_at", bundle.path("collected_at").asText());
         meta.put("evidence_tokens", p.trimmed().tokens());

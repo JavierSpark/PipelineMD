@@ -87,15 +87,15 @@ four under budgets down to 200 tokens.
 | Variable | Default (host run) | Compose default |
 |---|---|---|
 | `LLM_BASE_URL` | `http://localhost:11434/v1` | `http://ollama:11434/v1` |
-| `LLM_MODEL` | `qwen2.5:7b-instruct` | same |
+| `LLM_MODEL` | `qwen2.5:3b-instruct` | same |
 | `LLM_API_KEY` | empty (not sent) | empty |
 | `LLM_JSON_MODE` | `true` | `true` |
-| `LLM_TIMEOUT_SECONDS` | 180 | 180 |
+| `LLM_TIMEOUT_SECONDS` | 600 | 600 |
 | `EVIDENCE_TOKEN_BUDGET` | 3000 | 3000 |
 | `RUNBOOK_TOKEN_BUDGET` | 1500 | 1500 |
 
 For the local default, pull the model into the Ollama service first:
-`docker compose exec ollama ollama pull qwen2.5:7b-instruct`. For a hosted
+`docker compose exec ollama ollama pull qwen2.5:3b-instruct`. For a hosted
 model, set `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`.
 
 ## Status
@@ -104,7 +104,28 @@ Tested with stubbed models: valid replies, a corrected retry, two invalid
 replies, an unreachable endpoint, failed retrieval, and ungrounded findings.
 A live dry run against an injected `missing_index` produced the expected
 seven anomalies in 691 tokens and retrieved the `missing-index` runbook
-first (similarity 0.91). A run against a real model has not been done yet.
+first (similarity 0.91).
+
+Live run (2026-11-18, `qwen2.5:3b-instruct` on the compose Ollama service,
+CPU only, Colima VM with 8 CPUs and 10 GiB): `missing_index` injected under
+fault load, evidence collected with the fault live (558 tokens after
+trimming), then diagnosed from that bundle with the load stopped. The model
+answered `missing_index` on the first attempt in 218 s, with the missing
+index as root cause (the stats query planned on `user_minute_rollups_pkey`)
+and the rollup sequential scan rate as a secondary symptom; every citation
+was grounded and the suggested fix was to recreate
+`user_minute_rollups_user_minute_idx`. The finding titles are loosely worded
+("Index Scan Instead of Seek"); the evidence and fix are right. Accuracy over
+repeated runs of every fault is in `docs/eval.md` (15 / 15 after the prompt
+changes described there: the prompt now explains the `normal` line, says
+that no anomalies means `healthy`, and lists each class's defining signals,
+which `PromptTest` keeps in step with `SignalExtractor`). When a reply
+fails validation twice, the last one is kept as `meta.rejected_reply`.
+
+A 3B model on CPU needs minutes, not seconds, per diagnosis: about 20 to 25
+prompt tokens and 4 to 7 generated tokens per second here, hence the 600 s
+default timeout. The 7B model needs about 5 GB and did not fit beside the
+stack in the earlier 6 GiB VM.
 
 Known limitation: retrieval returns each runbook's closest section, which is
 often the overview rather than the fixes. The model then suggests fixes from

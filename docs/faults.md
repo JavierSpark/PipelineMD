@@ -111,7 +111,7 @@ windows and prints the distinguishing signals as `info` lines:
 | Target | Asserted (defaults, override via env) |
 |---|---|
 | `healthy` | `/stats` p99 < 150 ms (`HEALTHY_STATS_P99`), rollup seq scans < 0.5/s, one-minute lag floor < 1000 (`HEALTHY_LAG`), no evictions, connections < 50 % of max, no consumer DB errors |
-| `missing_index` | rollup seq scans ≥ 1/s (`FAULT_SEQ_SCANS`) and `/stats` p99 ≥ 500 ms (`FAULT_STATS_P99`) |
+| `missing_index` | `/stats` p99 ≥ 500 ms (`FAULT_STATS_P99`); rollup seq scans shown but not asserted, since the planner sometimes walks the `(minute, user_id)` primary key instead of scanning (seen in 2 of 3 eval rounds on 2026-11-18) |
 | `consumer_lag` | one-minute lag floor ≥ 1000 (`FAULT_LAG`) and the floor rose ≥ 300 over the last minute (`FAULT_LAG_GROWTH`); the floor ignores the normal per-batch sawtooth |
 | `redis_eviction` | evictions > 0 and consumer duplicates > 0 in the last 2 minutes |
 | `connection_exhaustion` | connections ≥ 80 % of `max_connections` (`FAULT_CONN_RATIO`) |

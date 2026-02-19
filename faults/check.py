@@ -81,9 +81,12 @@ CHECKS = {
         ("pg connections used", CONN_RATIO, "%", "<", env("HEALTHY_CONN_RATIO", 0.5)),
         ("consumer db errors (2m)", DB_ERRORS, "", "==", 0),
     ],
+    # Without the index the planner either scans the table or walks the
+    # (minute, user_id) primary key filtering on user_id; both are slow, but
+    # only the first shows up as seq scans, so latency is the assertion.
     "missing_index": [
-        ("rollup seq scans", SEQ_SCANS, "/s", ">=", env("FAULT_SEQ_SCANS", 1)),
         ("GET /stats p99", STATS_P99, "ms", ">=", env("FAULT_STATS_P99", 0.5)),
+        ("info: rollup seq scans", SEQ_SCANS, "/s", None, None),
         ("info: pool wait per acquire", POOL_WAIT, "ms", None, None),
         ("info: consumer lag", LAG, "", None, None),
         ("info: pg connections used", CONN_RATIO, "%", None, None),

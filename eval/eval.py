@@ -77,9 +77,12 @@ def env_or_dotenv(name):
     dotenv = ROOT / ".env"
     if dotenv.exists():
         for line in dotenv.read_text().splitlines():
-            m = re.match(rf"\s*{re.escape(name)}\s*=\s*(.*)", line)
+            m = re.match(rf"\s*(?:export\s+)?{re.escape(name)}\s*=\s*(.*)", line)
             if m:
-                return m.group(1).strip().strip("'\"")
+                v = m.group(1).strip()
+                if v[:1] in ("'", '"') and v[:1] in v[1:]:
+                    return v[1:v.index(v[0], 1)]
+                return re.sub(r"\s+#.*$", "", v)
     return ""
 
 
@@ -113,6 +116,10 @@ def prepare(cfg):
 
 def prepare_models(cfg):
     """Start the local Ollama service and pull the models, unless both endpoints are elsewhere."""
+    for key in ("llm_base_url", "embed_base_url"):
+        if re.search(r"//(localhost|127\.0\.0\.1)[:/]", cfg[key]):
+            sys.exit(f"eval: {key.upper()}={cfg[key]} points at localhost, which inside the doctor container is "
+                     "the container itself; use http://ollama:11434/v1 for the compose Ollama service")
     local_llm = "//ollama:" in cfg["llm_base_url"]
     local_embed = "//ollama:" in cfg["embed_base_url"]
     if local_llm or local_embed:
@@ -139,18 +146,39 @@ def load_running():
 
 
 def start_load():
+    """Start k6 unless it is running; True when it was (re)started."""
     if load_running():
-        return
+        return False
     run(["docker", "rm", "-f", LOAD_CONTAINER], check=False, capture=True)
     log("starting k6 fault load in the background")
     run(["docker", "run", "-d", "--name", LOAD_CONTAINER, "--network", NETWORK,
          "-v", f"{ROOT / 'loadtest'}:/loadtest:ro", "-w", "/loadtest", K6_IMAGE,
          "run", "--quiet", "--no-thresholds", "--no-summary",
          "-e", "DURATION=12h", "-e", "READ_WINDOW=168", "-e", "DUP_PCT=20", "steady.js"], capture=True)
+    return True
 
 
 def stop_load():
     run(["docker", "rm", "-f", LOAD_CONTAINER], check=False, capture=True)
+
+
+KAFKA_WEDGE = "Histogram recorded value cannot be negative"
+_kafka_restarted = 0.0
+
+
+def heal_kafka():
+    """Restart Kafka if its group coordinator has wedged (a VM clock step; see CLAUDE.md).
+    It still serves the pipeline but spins several cores, which slows a local model
+    severalfold. True when it restarted Kafka."""
+    global _kafka_restarted
+    since = max(time.time() - 120, _kafka_restarted)
+    r = run(["docker", "logs", "--since", str(int(since)), "pipelinemd-kafka"], check=False, capture=True)
+    if KAFKA_WEDGE not in r.stdout + r.stderr:
+        return False
+    log("Kafka group coordinator is wedged; restarting kafka")
+    run(["docker", "compose", "restart", "kafka"], capture=True)
+    _kafka_restarted = time.time()
+    return True
 
 
 def faults(*args):
@@ -189,8 +217,11 @@ def run_case(case, rnd, run_dir, timeouts):
     rec = {"case": case, "round": rnd, "expected": case,
            "started_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
     faults("revert", "all")
-    start_load()
-    ok, secs, out = wait_for("healthy", timeouts["healthy"])
+    restarted = heal_kafka()
+    # check.py's 2-minute windows pass on a few seconds of fresh samples, so after a
+    # (re)start give the load two minutes before trusting the healthy gate.
+    restarted = start_load() or restarted
+    ok, secs, out = wait_for("healthy", timeouts["healthy"], min_wait_s=120 if restarted else 0)
     rec["healthy_gate_ok"], rec["healthy_gate_s"] = ok, secs
     if not ok:
         rec["valid"] = False
@@ -209,9 +240,16 @@ def run_case(case, rnd, run_dir, timeouts):
     else:
         rec["symptom_confirmed"] = True
     rec["check_output"] = out
-    rec["valid"] = rec["symptom_confirmed"]
-    if not rec["valid"]:
+    # A symptom like slow /stats is not specific to one fault; make sure the injected
+    # fault, and only it, is what faults.sh sees.
+    status = faults("status").stdout
+    m = re.search(r"^injected:\s*(.*)$", status, re.M)
+    rec["injected"] = m.group(1).strip() if m else "?"
+    rec["valid"] = rec["symptom_confirmed"] and rec["injected"] == ("none" if case == "healthy" else case)
+    if not rec["symptom_confirmed"]:
         rec["skip_reason"] = "symptom not confirmed by faults/check.py"
+    elif not rec["valid"]:
+        rec["skip_reason"] = f"faults.sh status shows injected: {rec['injected']}"
     out_dir = run_dir / f"r{rnd}-{case}"
     out_dir.mkdir(parents=True, exist_ok=True)
     rel = "/evidence/" + str(out_dir.relative_to(ROOT / "evidence"))
@@ -222,6 +260,7 @@ def run_case(case, rnd, run_dir, timeouts):
     if case != "healthy":
         faults("revert", case)
     stop_load()
+    rec["kafka_restarted"] = heal_kafka() or restarted
     if r.returncode != 0:
         rec["fault_class"], rec["correct"] = "unknown", False
         rec["error"] = "collect failed: " + " | ".join((r.stderr or "").strip().splitlines()[-3:])
@@ -262,16 +301,18 @@ def diagnose_bundle(rec, rel, case):
 def rediagnose(source, rounds, cfg, results, run_dir, results_path):
     """Ask the configured model again about the bundles of an earlier run: no stack load, no faults."""
     src = json.loads(source.read_text())
-    results["rediagnosed_from"] = str(source.relative_to(ROOT))
+    results["rediagnosed_from"] = str(source.relative_to(ROOT)) if source.is_relative_to(ROOT) else str(source)
     results["cases"] = src["cases"]
     results["repeats"] = min(rounds, src["repeats"])
     prepare_models(cfg)
     run(["docker", "compose", "build", "doctor"], capture=True)
     for old in src["runs"]:
-        if old["round"] > rounds or not old.get("out_dir"):
+        if old["round"] > rounds:
             continue
-        bundle = ROOT / old["out_dir"] / "evidence.json"
-        if not bundle.exists():
+        bundle = ROOT / old["out_dir"] / "evidence.json" if old.get("out_dir") else None
+        if bundle is None or not bundle.exists():
+            # Excluded before collection (healthy gate, inject): nothing to ask about; keep the record.
+            results["runs"].append(old)
             continue
         case = old["case"]
         rec = {k: old[k] for k in ("case", "round", "expected", "valid", "skip_reason", "collect_s", "check_output")
@@ -291,7 +332,7 @@ def rediagnose(source, rounds, cfg, results, run_dir, results_path):
     print()
     print(f"{'case':<24}{'correct / bundles':<20}answers (excluded runs included)")
     for case in results["cases"]:
-        rs = [r for r in results["runs"] if r["case"] == case]
+        rs = [r for r in results["runs"] if r["case"] == case and "fault_class" in r]
         answers = ", ".join(sorted({f"{r['fault_class']} {sum(x['fault_class'] == r['fault_class'] for x in rs)}"
                                     for r in rs}))
         print(f"{case:<24}{sum(r['correct'] for r in rs)} / {len(rs):<16}{answers}")
@@ -435,9 +476,6 @@ def main():
     if unknown or not cases:
         sys.exit(f"eval: unknown case(s) {unknown}; choose from {CASES}")
 
-    # Local models on CPU are slow; the doctor's 180 s default suits interactive use, not this.
-    if not env_or_dotenv("LLM_TIMEOUT_SECONDS"):
-        os.environ["LLM_TIMEOUT_SECONDS"] = "1200"
     cfg = settings()
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
     run_dir = OUT_ROOT / stamp
@@ -465,7 +503,6 @@ def main():
         if not args.skip_prepare:
             prepare(cfg)
         faults("revert", "all")
-        start_load()
         log(f"model {cfg['llm_model']} at {cfg['llm_base_url']}; {args.repeats} round(s) of {', '.join(cases)}")
         timeouts = {"healthy": args.healthy_timeout, "symptom": args.symptom_timeout}
         for rnd in range(1, args.repeats + 1):

@@ -116,7 +116,8 @@ and the rollup sequential scan rate as a secondary symptom; every citation
 was grounded and the suggested fix was to recreate
 `user_minute_rollups_user_minute_idx`. The finding titles are loosely worded
 ("Index Scan Instead of Seek"); the evidence and fix are right. Accuracy over
-repeated runs of every fault is in `docs/eval.md` (15 / 15 after the prompt
+repeated runs of every fault is in `docs/eval.md` (10 / 12 faults and 2 / 3 healthy, every miss an
+`unknown` from a timeout or schema failure, never a wrong class; after the prompt
 changes described there: the prompt now explains the `normal` line, says
 that no anomalies means `healthy`, and lists each class's defining signals,
 which `PromptTest` keeps in step with `SignalExtractor`). When a reply

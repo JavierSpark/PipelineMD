@@ -26,8 +26,9 @@ public final class Prompt {
             How to read the evidence: "anomalies" lists the signals that crossed their thresholds, \
             each with an "id". "normal" lists the signals that were checked and found within their \
             thresholds; a name there (for example rollup_user_index_missing=no or consumer_lag=300) \
-            is not a problem and must never be the basis of a fault. If "anomalies" is empty, the \
-            answer is fault_class "healthy" with an empty findings list.
+            is not a problem and must never be the basis of a fault. If "anomalies" is empty and \
+            there is no "omitted_anomalies" count above 0, the answer is fault_class "healthy" with an \
+            empty findings list; anomalies left out for space are still anomalies.
 
             Choose fault_class from exactly these values. After each one, "signals:" names the anomaly \
             ids that define it; pick the fault whose defining signals are among the anomalies:

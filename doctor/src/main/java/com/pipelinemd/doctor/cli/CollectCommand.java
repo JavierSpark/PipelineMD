@@ -64,8 +64,7 @@ public final class CollectCommand implements Callable<Integer> {
             }
         }
         ObjectNode bundle = new Bundler(mapper, clock).run(collectors, timeout);
-        for (var it = bundle.path("collectors").fields(); it.hasNext(); ) {
-            var e = it.next();
+        for (var e : bundle.path("collectors").properties()) {
             JsonNode r = e.getValue();
             String status = r.path("status").asText();
             stderr.printf("%-11s %-8s %5d ms%s%n", e.getKey(), status, r.path("duration_ms").asLong(),

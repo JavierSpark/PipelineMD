@@ -116,7 +116,7 @@ public final class KafkaCollector implements Collector {
                 ConsumerGroupDescription d = descs.get(gid);
                 ObjectNode g = groupsNode.addObject();
                 g.put("group", gid);
-                g.put("state", d == null ? "unknown" : d.state().toString());
+                g.put("state", d == null ? "unknown" : d.groupState().toString());
                 g.put("members", d == null ? 0 : d.members().size());
                 g.put("coordinator", d == null || d.coordinator() == null ? -1 : d.coordinator().id());
                 if (d != null) {

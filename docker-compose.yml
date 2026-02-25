@@ -25,11 +25,15 @@ services:
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
+      # Each check starts a JVM (7-9 s of CPU on the Colima VM), so after startup
+      # it runs every 60 s; at 5 s a second JVM was running almost all the time
+      # and took 1-2 cores from everything else.
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
-      interval: 5s
-      timeout: 10s
-      retries: 24
-      start_period: 20s
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 120s
+      start_interval: 5s
 
   redis:
     image: redis:7.4-alpine

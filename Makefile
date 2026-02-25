@@ -14,6 +14,7 @@
 #   make kb                 start Ollama, pull the embedding model, index the runbooks, run the retrieval test set
 #   make diagnose           collect and diagnose with the configured LLM (ARGS="--dry-run" to skip the model)
 #   make eval               inject every fault under load, diagnose, score, and regenerate docs/eval.md (EVAL_ARGS="--repeats 1")
+#   make demo               set up as needed, inject one fault, watch its metric, run the doctor (FAULT=missing_index)
 
 SHELL   := /bin/bash
 COMPOSE ?= docker compose
@@ -26,7 +27,7 @@ K6      ?= docker run --rm -i --network pipelinemd_default \
 K6_ARGS ?=
 STAMP   := $(shell date +%Y%m%d-%H%M%S)
 
-.PHONY: up down clean logs ps test test-java test-integration build loadtest-steady loadtest-spike fault-load collect kb diagnose eval
+.PHONY: up down clean logs ps test test-java test-integration build loadtest-steady loadtest-spike fault-load collect kb diagnose eval demo
 
 up:
 	$(COMPOSE) up -d --build --wait --wait-timeout 180
@@ -36,7 +37,7 @@ down:
 	$(COMPOSE) down
 
 clean:
-	$(COMPOSE) down -v
+	$(COMPOSE) --profile local-llm down -v
 
 logs:
 	$(COMPOSE) logs -f --tail=100
@@ -98,3 +99,8 @@ diagnose:
 # also works straight after `make clean`. Expect several hours with a local model on CPU.
 eval:
 	python3 eval/eval.py $(EVAL_ARGS)
+
+# Scripted demo for recording; same setup as eval, so it works on a fresh clone.
+FAULT ?= consumer_lag
+demo:
+	python3 demo/demo.py $(FAULT)

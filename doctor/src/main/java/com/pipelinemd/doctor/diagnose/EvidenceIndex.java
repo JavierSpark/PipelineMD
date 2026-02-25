@@ -2,7 +2,6 @@ package com.pipelinemd.doctor.diagnose;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.Map;
 
 /**
@@ -18,8 +17,7 @@ public final class EvidenceIndex {
 
     private void walk(String path, JsonNode n) {
         if (n.isObject()) {
-            for (Iterator<Map.Entry<String, JsonNode>> it = n.fields(); it.hasNext(); ) {
-                var e = it.next();
+            for (Map.Entry<String, JsonNode> e : n.properties()) {
                 walk(path.isEmpty() ? e.getKey() : path + "." + e.getKey(), e.getValue());
             }
         } else if (n.isArray()) {

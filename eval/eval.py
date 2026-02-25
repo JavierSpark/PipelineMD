@@ -217,11 +217,11 @@ def run_case(case, rnd, run_dir, timeouts):
     rec = {"case": case, "round": rnd, "expected": case,
            "started_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
     faults("revert", "all")
-    restarted = heal_kafka()
+    kafka_restarted = heal_kafka()
     # check.py's 2-minute windows pass on a few seconds of fresh samples, so after a
     # (re)start give the load two minutes before trusting the healthy gate.
-    restarted = start_load() or restarted
-    ok, secs, out = wait_for("healthy", timeouts["healthy"], min_wait_s=120 if restarted else 0)
+    load_started = start_load()
+    ok, secs, out = wait_for("healthy", timeouts["healthy"], min_wait_s=120 if load_started or kafka_restarted else 0)
     rec["healthy_gate_ok"], rec["healthy_gate_s"] = ok, secs
     if not ok:
         rec["valid"] = False
@@ -260,7 +260,7 @@ def run_case(case, rnd, run_dir, timeouts):
     if case != "healthy":
         faults("revert", case)
     stop_load()
-    rec["kafka_restarted"] = heal_kafka() or restarted
+    rec["kafka_restarted"] = heal_kafka() or kafka_restarted
     if r.returncode != 0:
         rec["fault_class"], rec["correct"] = "unknown", False
         rec["error"] = "collect failed: " + " | ".join((r.stderr or "").strip().splitlines()[-3:])

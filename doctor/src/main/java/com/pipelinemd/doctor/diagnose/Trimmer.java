@@ -36,7 +36,7 @@ public final class Trimmer {
         ObjectNode ev = mapper.createObjectNode();
         ev.put("collected_at", bundle.path("collected_at").asText());
         ObjectNode statuses = ev.putObject("collectors");
-        bundle.path("collectors").fields().forEachRemaining(e -> statuses.put(e.getKey(), e.getValue().path("status").asText()));
+        bundle.path("collectors").properties().forEach(e -> statuses.put(e.getKey(), e.getValue().path("status").asText()));
         ArrayNode arr = ev.putArray("anomalies");
 
         List<Signal> kept = new ArrayList<>();
